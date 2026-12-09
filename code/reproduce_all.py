@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Regenerate every result of the article from the deposited data.
 
-    python code/reproduce_all.py                     # results/ and figures/
-    python code/reproduce_all.py path/to/manuscript.tex   # also verify the text
+    python code/reproduce_all.py                          # results/ and figures/
+    python code/reproduce_all.py path/to/P4_Systems.tex   # also verify the text
 
-Writes CSV and JSON files to results/, the eight figures to figures/, and,
+Writes CSV and JSON files to results/, the twelve figures to figures/, and,
 when a manuscript source is given, runs verify_numbers.py against it."""
 import csv
 import json
@@ -18,9 +18,12 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent if HERE.name == "code" else HERE
 sys.path.insert(0, str(HERE))
 import p4_economics as E  # noqa: E402
+import p4_risk as R  # noqa: E402
+import p4_systems as S  # noqa: E402
 
 RES = ROOT / "results"
 RES.mkdir(exist_ok=True)
+L = E.label
 
 
 def write_csv(name, header, rows):
@@ -30,84 +33,114 @@ def write_csv(name, header, rows):
         w.writerows(rows)
 
 
-r = E.results()
-write_csv("appraisal_by_configuration.csv",
-          ["N", "schedule", "units_per_shift", "units_per_year", "revenue_MUSD", "gross_kUSD",
-           "manual_gross_kUSD", "delta_gross_kUSD", "quality_savings_kUSD", "opex_year1_kUSD",
-           "capex_kUSD", "mean_after_tax_cf_kUSD", "npv_MUSD", "irr_pct", "payback_months"],
-          [[int(E.N_RANGE[i]), E.BASE_SCHED[i], int(E.UNITS_SHIFT[i]), round(r["units_year"][i]),
-            round(r["revenue_m"][i], 4), round(r["gross_k"][i], 2), round(r["manual_gross"][i], 2),
-            round(r["delta_gross"][i], 2), round(r["quality"][i], 2), round(r["opex"][i], 2),
-            E.CAPEX[i], round(r["netcf"][i], 2), round(r["npv"][i] / 1000, 4), round(r["irr"][i], 2),
-            round(r["payback"][i], 2)] for i in range(5)])
+# appraisal of every alternative, fully loaded, against M1
+d, grid, best, bv, bands, min_dem = S.demand_map()
+rows = []
+for a in E.ALL_ALTS:
+    if a == E.M1:
+        continue
+    ap = E.appraise(a)
+    tot, sch, aut = E.decomposition(a)
+    rows.append([L(a), a[0], a[1], a[2], round(E.capacity(a)), round(ap["capex"], 2), round(E.tco(a), 2),
+                 round(E.levelized_cost(a), 4), round(ap["npv"], 3), round(ap["irr"], 3), round(ap["payback"], 3),
+                 round(ap["pi"], 4), round(sch, 3), round(aut, 3), min_dem.get(a)])
+write_csv("appraisal_all_alternatives.csv",
+          ["alternative", "technology", "robots", "schedule", "capacity_units_per_year", "capex_kUSD", "tco_kUSD",
+           "levelized_cost_usd_per_unit", "npv_kUSD", "irr_pct", "payback_months", "profitability_index",
+           "schedule_value_kUSD", "automation_value_kUSD", "break_even_demand_units"], rows)
 
-ms = E.multishift()
-write_csv("shift_schedule.csv", ["N", "schedule", "npv_MUSD", "payback_months", "irr_pct"],
-          [[i + 1, s, round(ms[i][j][0], 4), round(ms[i][j][1], 2), round(ms[i][j][2], 2)]
-           for i in range(3) for j, s in enumerate(("single", "dual", "triple"))])
+# annual statements
+rows = []
+for a in E.ALL_ALTS:
+    st = E.statement(a)
+    rows.append([L(a)] + [round(float(st[k]), 4) for k in ("units", "revenue", "materials", "contribution", "line_labor",
+                                                         "redeployed_cost", "credit", "warranty", "opex", "result")]
+                + [st["operators"], st["hires"], st["redeployed"]])
+write_csv("annual_statements.csv", ["alternative", "units", "revenue_kUSD", "materials_overhead_kUSD", "contribution_kUSD",
+                                    "line_labor_kUSD", "redeployed_wage_kUSD", "redeployed_value_kUSD", "warranty_kUSD",
+                                    "cell_opex_kUSD", "operating_result_kUSD", "operators_per_shift", "hires", "redeployed"], rows)
 
-write_csv("break_even.csv", ["N", "schedule", "break_even_kunits_per_year", "share_of_capacity_pct"],
-          [[i + 1, E.BASE_SCHED[i], round(v, 2), round(p, 2)] for i, (v, p, _) in enumerate(E.breakeven())])
-
+# one-way sensitivity
 base, sens = E.sensitivity()
 write_csv("one_way_sensitivity_N2.csv", ["input", "npv_minus20_MUSD", "npv_plus20_MUSD", "range_MUSD"],
-          [[k, round(a, 4), round(b, 4), round(abs(b - a), 4)] for k, (a, b) in sens.items()])
+          [[k, round(a_, 4), round(b_, 4), round(abs(b_ - a_), 4)] for k, (a_, b_) in sens.items()])
 
-npv, X = E.monte_carlo()
-write_csv("monte_carlo_draws_N2.csv", ["cell_output_units", "part_value_usd", "capex_kUSD", "opex_kUSD", "npv_kUSD"],
-          [[round(x, 3) for x in row] + [round(v, 3)] for row, v in zip(X, npv)])
-shares, r2 = E.variance_shares(npv, X)
-def _r(d):
-    return {k: round(float(v), 4) for k, v in d.items()}
+# Monte Carlo: risk of every alternative, both settings
+SL, drL = R.all_alternatives("loaded")
+SRf, _ = R.all_alternatives("ref")
+po = R.prob_optimal(SRf)
+rows = []
+for a in SL:
+    for mode, Sd in (("fully_loaded", SL), ("reference_demand", SRf)):
+        s = R.summary(Sd[a])
+        rows.append([L(a), mode] + [round(float(s[k]), 5) for k in ("mean", "sd", "p5", "p25", "p50", "p75", "p95",
+                                                                   "p_neg", "p_neg_lo", "p_neg_hi", "cvar5")]
+                    + [s["n_neg"], round(po.get(a, 0.0), 3) if mode == "reference_demand" else ""])
+write_csv("monte_carlo_risk_all_alternatives.csv",
+          ["alternative", "setting", "mean_MUSD", "sd_MUSD", "p5_MUSD", "p25_MUSD", "p50_MUSD", "p75_MUSD", "p95_MUSD",
+           "p_loss_pct", "p_loss_lo95_pct", "p_loss_hi95_pct", "cvar5_MUSD", "n_negative", "p_best_pct"], rows)
+N2 = ("cell", 2, "single")
+X = np.column_stack([E.capacity(N2) * drL["dm"], drL["theta"], drL["value"], drL["cm"], drL["om"]])
+write_csv("monte_carlo_draws_N2.csv", ["demand_units", "capacity_realization", "part_value_usd", "capex_multiplier",
+                                       "opex_multiplier", "npv_fully_loaded_kUSD", "npv_reference_demand_kUSD"],
+          [[round(x, 6) for x in row] + [round(v, 3), round(w, 3)] for row, v, w in zip(X, SL[N2], SRf[N2])])
+att = {f"rho_{r}": {k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in R.attribution(rho=r).items()}
+       for r in (0.0, -0.5)}
+(RES / "variance_attribution_N2.json").write_text(json.dumps(dict(inputs=R.INPUT_NAMES, **att), indent=1))
 
+# scenarios, stress tests
+sc = S.coherent_scenarios()
+write_csv("scenarios_and_robustness_N2.csv", ["case", "npv_MUSD", "irr_pct", "payback_months"],
+          [[k, round(v["npv"], 4), round(v["irr"], 3), round(v["pb"], 3)] for k, v in sc.items()])
+st = S.stress_tests()
+keys = list(next(iter(st.values())))
+write_csv("multishift_stress_tests.csv", ["stress_test"] + [L(a) for a in st],
+          [[k] + [round(st[a][k], 4) for a in st] for k in keys])
 
-summary = {"base": _r(E.mc_summary(npv)),
-           "variance_shares_pct": dict(zip(["cell_output", "part_value", "capex", "opex"], (100 * shares).round(2).tolist())),
-           "regression_r2": round(float(r2), 4),
-           "correlated_rho_-0.5": _r(E.mc_summary(E.monte_carlo(rho_vp=-0.5)[0])),
-           "volume_cv_0.10": _r(E.mc_summary(E.monte_carlo(cv_volume=0.10)[0])),
-           "volume_cv_0.25": _r(E.mc_summary(E.monte_carlo(cv_volume=0.25)[0]))}
-import p4_systems as S  # noqa: E402
-summary["capacity_capped"] = _r(E.mc_summary(S.monte_carlo_capped()))
-_tests, _conv = S.verification_tests()
-summary["convergence_10k_vs_100k"] = _r(_conv)
-json.dump(summary, open(RES / "monte_carlo_summary_N2.json", "w"), indent=2)
+# demand maps
+for pol, w, name in (("redeploy", E.WAGE, "base"), ("release", E.WAGE, "release28"), ("release", E.WAGE_HIGH, "release45")):
+    dd, gg, bb, vv, bnd, _ = S.demand_map(policy=pol, wage=w)
+    write_csv(f"demand_map_bands_{name}.csv", ["demand_from", "demand_to", "best_alternative", "npv_from_kUSD", "npv_to_kUSD"],
+              [[int(a_), int(b_), L(k), round(v0, 3), round(v1, 3)] for a_, b_, k, v0, v1 in bnd])
+    if name == "base":
+        write_csv("demand_map_npv_grid_kUSD.csv", ["demand"] + [L(a) for a in gg],
+                  [[int(x)] + [round(gg[a][j], 3) for a in gg] for j, x in enumerate(dd)])
 
-sc, ev = E.scenarios()
-dn, dp, di = E.disruption_adjusted()
-rows = [[k, round(v["npv"], 4), round(v["irr"], 2), round(v["pb"], 2)] for k, v in sc.items()]
-rows += [["Weighted expected value", round(ev, 4), "", ""],
-         ["Disrupted operating rate", round(dn / 1000, 4), round(di, 2), round(dp, 2)]]
-for w, (n, p) in E.labor_release().items():
-    cf = E.cash_flows(1, ls=E.LABOR_REALLOC + 8 * E.SHIFTS["single"] * w / 1000)
-    rows.append([f"Freed hours released at {w:.0f}/h", round(n, 4), round(E.irr_of(cf, E.CAPEX[1]), 2), round(p, 2)])
-write_csv("scenarios_and_robustness_N2.csv", ["case", "npv_MUSD", "irr_pct", "payback_months"], rows)
+# demand paths
+tab = R.path_table()
+rows = []
+for k, (mp, row) in tab.items():
+    for p, (m, pl) in row.items():
+        rows.append([k, p.replace("$", ""), round(m, 5), "" if np.isnan(pl) else round(pl, 3)])
+write_csv("demand_paths_policies.csv", ["path", "policy", "mean_npv_MUSD", "p_loss_pct"], rows)
+
+# socio-technical criteria
+rows = [[L(r["alt"]), round(r["npv"], 4), r["hires"], r["redeployed"], r["night"], round(r["oph100"], 3), r["reba"], r["inj"],
+         r["turn"], r["sync"]] for r in S.socio_technical()]
+write_csv("socio_technical_criteria.csv", ["alternative", "npv_MUSD", "hires", "redeployed", "night_positions",
+                                           "operator_h_per_100_units", "reba", "injuries_per_1000h", "turnover_pct",
+                                           "max_sync_latency_ms"], rows)
+
+# credibility
+tests, mc = S.verification_tests()
 write_csv("verification_checks.csv", ["check", "deviation", "tolerance", "pass"],
-          [[n, f"{d:.3e}", t, d <= t] for n, d, t in _tests])
-write_csv("published_cases_replication.csv",
-          ["case", "source", "currency", "robots", "capex", "annual_benefit", "annual_opex", "reported", "recomputed",
-           "simple_payback_months", "common_basis_npv_k", "common_basis_irr_pct", "common_basis_payback_months", "profitability_index"],
-          [[c["case"], c["key"], c["currency"], c["robots"], c["capex"], c["benefit"], c["opex"],
-            ";".join(f"{x:.2f}" for x in c["reported"]), ";".join(f"{x:.2f}" for x in c["recomputed"]),
-            round(c["simple_pb"], 2), round(c["npv"], 2), round(c["irr"], 2), round(c["pb"], 2), round(c["pi"], 4)]
-           for c in S.published_cases()]
-          + [[d["case"], "this paper", "USD", int(d["case"][-1]), d["capex"] * 1000, "", "", "", "", "",
-              round(d["npv"], 2), round(d["irr"], 2), round(d["pb"], 2), round(d["pi"], 4)] for d in S.own_designs_common()])
-_sv, _ex = S.switching_values()
-write_csv("switching_values_N2.csv", ["input", "base_value", "switching_value", "unit", "relative_change"],
-          [[k, v[2], v[0], v[1], v[3]] if v and v[0] is not None else [k, v[2] if v else "", "none", v[1] if v else "", ""]
-           for k, v in _sv.items()] + [[f"NPV_kUSD_{k}", "", round(x, 2), "kUSD", ""] for k, x in _ex.items()])
-write_csv("twin_tolerance.csv", ["N", "schedule", "cell_output_overstatement_pct", "manual_output_understatement_pct"],
-          [[t["N"], t["sched"], round(t["cell_overstatement"], 2), round(float(t["manual_understatement"]), 2)] for t in S.twin_tolerance()])
-_d, _grid, _best, _bv, _bands, _mind = S.demand_map()
-write_csv("demand_map_best_design.csv", ["demand_from", "demand_to", "N", "schedule", "npv_low_MUSD", "npv_high_MUSD"],
-          [[lo, hi, "" if k is None else k[0] + 1, "none" if k is None else k[1], round(a / 1000, 4), round(b / 1000, 4)]
-           for lo, hi, k, a, b in _bands])
-write_csv("demand_map_npv_grid_kUSD.csv", ["demand"] + [f"N{i + 1}_{s}" for (i, s) in _grid],
-          [[int(dd)] + [round(_grid[k][j], 2) for k in _grid] for j, dd in enumerate(_d)])
-print(f"results written to {RES}")
+          [[n, f"{dv:.3e}", tol, dv <= tol] for n, dv, tol in tests])
+write_csv("published_cases_replication.csv", ["case", "source", "reported", "recomputed", "payback_months", "irr_pct", "pi"],
+          [[c["case"], c["key"], ";".join(str(x) for x in c["reported"]), ";".join(f"{x:.2f}" for x in c["recomputed"]),
+            round(c["pb"], 2), round(c["irr"], 2), round(c["pi"], 4)] for c in S.published_cases()])
+sv, ex = S.switching_values()
+write_csv("switching_values_N2.csv", ["input", "switching_value", "base_value", "relative_change"],
+          [[k, round(float(v[0]), 4), round(float(v[1]), 4), round(float(v[2]), 4)] for k, v in sv.items()]
+          + [[k, "", "", round(v, 2)] for k, v in ex.items()])
+write_csv("twin_tolerance.csv", ["design", "cell_overstatement_pct", "manual_understatement_pct"],
+          [[L(t["alt"]), round(t["cell_overstatement"], 2), round(t["manual_understatement"], 2)] for t in S.twin_tolerance()])
+m_, fr, a0, b0, res = S.breakeven_2d()
+write_csv("breakeven_2d_frontier_N2.csv", ["manual_units_per_shift", "cell_units_per_shift_at_npv0"],
+          [[int(x), round(y, 3)] for x, y in zip(m_, fr)])
+(RES / "breakeven_2d_fit.json").write_text(json.dumps(dict(intercept=a0, slope=b0, max_residual=res), indent=1))
+print("results written to", RES)
 
 subprocess.run([sys.executable, str(HERE / "p4_figures.py")], check=True)
-
+subprocess.run([sys.executable, str(HERE / "p4_values.py")], check=True)
 if len(sys.argv) > 1:
-    sys.exit(subprocess.run([sys.executable, str(HERE / "verify_numbers.py"), sys.argv[1]]).returncode)
+    subprocess.run([sys.executable, str(HERE / "verify_numbers.py"), sys.argv[1]], check=True)

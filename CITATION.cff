@@ -6,12 +6,12 @@ authors:
   - family-names: Urrea
     given-names: Claudio
     orcid: "https://orcid.org/0000-0001-7197-8928"
-    affiliation: "University of Santiago of Chile"
+    affiliation: "Department of Electrical Engineering, Faculty of Engineering, University of Santiago of Chile"
 doi: 10.6084/m9.figshare.35025634
 repository-code: "https://github.com/ClaudioUrrea/MultiRobot-Cobot-TCO-Screening"
 license: MIT
-version: 1.1.0
-date-released: 2026-11-19
+version: 2.0.0
+date-released: 2026-12-09
 keywords:
   - collaborative robots
   - socio-technical systems
@@ -20,6 +20,7 @@ keywords:
   - Monte Carlo simulation
   - model verification
   - digital twin
+  - shift scheduling
 preferred-citation:
   type: article
   authors:
@@ -29,4 +30,4 @@ preferred-citation:
   title: "Configuring Multi-Robot Collaborative Assembly Systems under Demand Uncertainty: A Simulation-Based Total Cost of Ownership and Risk Screening Framework"
   journal: "Systems"
   year: 2026
-  notes: "Submitted"
+  notes: "Under review"

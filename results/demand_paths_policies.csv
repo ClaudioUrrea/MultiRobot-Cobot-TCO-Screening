@@ -1,0 +1,21 @@
+path,policy,mean_npv_MUSD,p_loss_pct
+constant,Install N = 1 now,0.14217,
+constant,Install N = 2 now,0.55045,
+constant,Install N = 3 now,0.33314,
+constant,Adaptive: re-optimize each year,0.55045,
+moderate_growth,Install N = 1 now,0.14217,
+moderate_growth,Install N = 2 now,0.48473,
+moderate_growth,Install N = 3 now,0.30132,
+moderate_growth,Adaptive: re-optimize each year,0.48473,
+growth_example,Install N = 1 now,0.08781,
+growth_example,Install N = 2 now,0.05459,
+growth_example,Install N = 3 now,-0.19656,
+growth_example,Adaptive: re-optimize each year,0.1299,
+decline,Install N = 1 now,0.11801,
+decline,Install N = 2 now,0.32089,
+decline,Install N = 3 now,0.0851,
+decline,Adaptive: re-optimize each year,0.32089,
+fluctuating,Install N = 1 now,0.14214,0.0
+fluctuating,Install N = 2 now,0.48719,0.0
+fluctuating,Install N = 3 now,0.32877,0.4
+fluctuating,Adaptive: re-optimize each year,0.46039,0.0

@@ -2,47 +2,55 @@
 
 Economic model, digital-twin inputs, published-case data, results and verification scripts for the article
 
-> Urrea, C. *Configuring Multi-Robot Collaborative Assembly Systems under Demand Uncertainty: A Simulation-Based Total Cost of Ownership and Risk Screening Framework*. Submitted to *Systems* (MDPI), 2026.
+> Urrea, C. *Configuring Multi-Robot Collaborative Assembly Systems under Demand Uncertainty: A Simulation-Based Total Cost of Ownership and Risk Screening Framework*. *Systems* (MDPI), 2026 (under review).
 
-Archived release (version 1.1.0): Figshare, DOI [10.6084/m9.figshare.35025634](https://doi.org/10.6084/m9.figshare.35025634).
+Author: Claudio Urrea ([ORCID 0000-0001-7197-8928](https://orcid.org/0000-0001-7197-8928)), Department of Electrical Engineering, Faculty of Engineering, University of Santiago of Chile.
+
+Archived release (version 2.0.0): Figshare, DOI [10.6084/m9.figshare.35025634](https://doi.org/10.6084/m9.figshare.35025634).
 Development repository: <https://github.com/ClaudioUrrea/MultiRobot-Cobot-TCO-Screening>.
 
 ## What the deposit contains
 
-The article treats a cell with one to five collaborative robots as a socio-technical production system and appraises it on ten-year, incremental, after-tax cash flows against a manual line operating on the same shift schedule. It adds one-way sensitivity, break-even volumes, a Monte Carlo analysis with a variance decomposition and correlated, dispersion and capacity-capped variants, coherent scenarios, robustness checks, a demand-constrained design map and a credibility assessment (ten verification checks, replication of three published industrial cases and switching values). Every number in the tables, figures and text is produced by the code in this repository from the files in `data/`.
+The article treats a cell with one to five collaborative robots as a socio-technical production system. Eighteen alternatives (the status-quo manual line on one shift, the manual line on two and three shifts, and fifteen cells with one to five robots on one to three shifts) are appraised against the status quo on ten-year, after-tax cash flows, with explicit operator staffing of every shift, shift premiums, warranty cost on every unit, renewals of computing equipment and robot-arm replacement at rated life. The analyses are: annual statements of the manual and robotic systems, deterministic appraisal with TCO and levelized cost per unit, one-way sensitivity, a Monte Carlo analysis that samples market demand and realized capacity separately for every alternative (common random numbers, exact intervals for loss probabilities, variance attribution by squared standardized coefficients, Shapley/LMG decomposition and first-order indices), coherent scenarios and multi-shift stress tests, demand-constrained design maps under two labor policies, demand paths with an adaptive (phased) investment policy, socio-technical criteria, and a credibility assessment (twelve verification checks, replication of three published industrial cases, switching values, twin-error tolerance and a two-variable acceptance region). Every number in the tables, figures and text is produced by the code in this repository from the files in `data/`.
 
-**Nature of the data.** No physical cell was built and no new data were measured. Operational inputs are outputs of the physics-based digital twin of the companion study (Urrea, *IEEE Access* 2026, doi:10.1109/ACCESS.2026.3754761; archive doi:10.6084/m9.figshare.33090107). Costs, prices and financial parameters are scenario parameters stated in `data/`. The published-case file holds values reported by other authors (Martin et al. 2025, doi:10.1049/cim2.70044; Polonara et al. 2024, doi:10.3390/machines12030196; Titu et al. 2024, doi:10.3390/su16135292).
+**Data sources.** Operational inputs are outputs of the physics-based digital twin of the companion study (Urrea, *IEEE Access* 2026, 14, 182424-182447, doi:10.1109/ACCESS.2026.3754761; archive doi:10.6084/m9.figshare.33090107). Costs, prices and financial parameters are scenario parameters stated in `data/` and compared in the article with official statistics and published installations. The published-case file holds values reported by other authors (Martin et al. 2025, doi:10.1049/cim2.70044; Polonara et al. 2024, doi:10.3390/machines12030196; Titu et al. 2024, doi:10.3390/su16135292).
 
 ```
 data/
   digital_twin_inputs.csv                   coordination efficiency and throughput, N = 1..5 (companion study)
-  operational_inputs_N2.csv                 manual / nominal / disrupted values for N = 2 (Table 5)
-  capex_items_kUSD.csv                      capital expenditure items (Table 2)
-  opex_items_single_shift_kUSD_per_year.csv operating-cost items and hour-scaling flag (Table 3)
-  parameters.json                           financial, scenario and Monte Carlo parameters
-  published_cases.csv                       values taken from three published industrial cases (Table 7)
+  digital_twin_technical_indicators.csv     disrupted throughput, latency, utilization by N (companion study)
+  operational_inputs_N2.csv                 manual / nominal / disrupted values and human-factors indices (Table 4)
+  capex_items_kUSD.csv                      capital expenditure items (Table 5)
+  opex_items_single_shift_kUSD_per_year.csv operating-cost items and hour-scaling flag (Table 6)
+  parameters.json                           financial, labor, renewal, Monte Carlo, stress-test and demand-path parameters
+  published_cases.csv                       values taken from three published industrial cases (Table 10)
 code/
-  p4_economics.py      cash-flow model (single source of truth)
-  p4_systems.py        verification checks, published-case replication, switching values,
-                       digital-twin error tolerance, demand map, capacity-capped Monte Carlo
-  p4_figures.py        Figures 1-10
+  p4_economics.py      cash-flow engine (single source of truth): alternatives, staffing, statements, NPV, TCO, cost per unit
+  p4_risk.py           Monte Carlo layer, exact intervals, variance attribution, demand paths and policies
+  p4_systems.py        verification checks, published cases, switching values, twin tolerance, 2D break-even,
+                       demand maps, adaptive policy, stress tests, socio-technical criteria
+  p4_values.py         every number quoted in the article and the rows of the generated tables (results/values.json)
+  p4_figures.py        Figures 1-12
   figure_style.py      common figure style (TeX Gyre Pagella, U+2212 minus sign, TrueType embedding)
   reproduce_all.py     writes results/ and figures/; optionally verifies a manuscript source
-  verify_numbers.py    recomputes every number and checks that it appears in the manuscript source
+  verify_numbers.py    recomputes every number and table row and checks that each appears in the manuscript source
   verify_references.py checks every reference DOI against Crossref (needs internet access)
 results/               CSV and JSON outputs (regenerated by reproduce_all.py)
 figures/               PDF figures (regenerated by reproduce_all.py)
+protocol/
+  PILOT_PROTOCOL.md    measurements, sample size and acceptance criterion for a two-robot pilot
+SHA256SUMS.txt         SHA-256 checksums of every file in the package
 ```
 
 ## Reproducing the results
 
-Python 3.10 or later.
+Python 3.10 or later. The published results were computed with Python 3.13.18, NumPy 2.5.3, SciPy 1.18.1, Matplotlib 3.11.2 and fontTools 4.67.0.
 
 ```bash
 pip install -r requirements.txt
-python code/reproduce_all.py                          # results/ and figures/
+python code/reproduce_all.py                          # results/ and figures/ (a few minutes)
 python code/reproduce_all.py path/to/P4_Systems.tex   # also checks every number in the text
-python code/p4_systems.py                             # prints the ten verification checks
+python code/p4_systems.py                             # prints the twelve verification checks
 ```
 
 The Monte Carlo analysis uses fixed seeds (42; 2026 for the convergence check), so all outputs are identical between runs. The figure style converts the OpenType TeX Gyre Pagella fonts shipped with TeX Live to TrueType on first use; if they are not installed, set `OTF_DIRS` in `code/figure_style.py` to their location.
@@ -51,22 +59,23 @@ The Monte Carlo analysis uses fixed seeds (42; 2026 for the convergence check), 
 
 | Article | Output |
 |---|---|
-| Table 4 (annual production economics), Table 8 (appraisal), Figures 5-6 | `results/appraisal_by_configuration.csv` |
-| Table 9 (shift schedule), Figure 7 | `results/shift_schedule.csv` |
-| Table 10 (one-way sensitivity), Figure 8 | `results/one_way_sensitivity_N2.csv` |
-| Table 11 (break-even volume) | `results/break_even.csv` |
-| Section 4.4, Table 6, Figure 9 (Monte Carlo, variants, convergence) | `results/monte_carlo_draws_N2.csv`, `results/monte_carlo_summary_N2.json` |
-| Table 12 (scenarios and robustness checks) | `results/scenarios_and_robustness_N2.csv` |
-| Table 13, Figure 10 (demand-constrained design) | `results/demand_map_best_design.csv`, `results/demand_map_npv_grid_kUSD.csv` |
-| Table 14 (verification checks) | `results/verification_checks.csv` |
-| Tables 7 and 15 (published cases) | `data/published_cases.csv`, `results/published_cases_replication.csv` |
-| Table 16 and Section 4.7 (switching values, twin tolerance) | `results/switching_values_N2.csv`, `results/twin_tolerance.csv` |
-| Figures 1-4 | `figures/` |
+| Table 7 (annual statements) | `results/annual_statements.csv` |
+| Table 11, Figures 5-6 (appraisal of all alternatives) | `results/appraisal_all_alternatives.csv` |
+| Table 12, Figure 7 (one-way sensitivity) | `results/one_way_sensitivity_N2.csv` |
+| Tables 13-14, Figures 8-9 (Monte Carlo, all alternatives, variants) | `results/monte_carlo_risk_all_alternatives.csv`, `results/monte_carlo_draws_N2.csv` |
+| Table 15 (variance attribution) | `results/variance_attribution_N2.json` |
+| Tables 16-17 (scenarios, stress tests) | `results/scenarios_and_robustness_N2.csv`, `results/multishift_stress_tests.csv` |
+| Table 18, Figure 10 (demand maps) | `results/demand_map_bands_*.csv`, `results/demand_map_npv_grid_kUSD.csv` |
+| Table 19, Figure 11 (demand paths) | `results/demand_paths_policies.csv` |
+| Table 20 (socio-technical criteria) | `results/socio_technical_criteria.csv` |
+| Table 21 (verification) | `results/verification_checks.csv` |
+| Tables 10 and 22 (published cases) | `data/published_cases.csv`, `results/published_cases_replication.csv` |
+| Table 23, Figure 12 (switching values, acceptance region) | `results/switching_values_N2.csv`, `results/twin_tolerance.csv`, `results/breakeven_2d_*` |
+| All numbers quoted in the text | `results/values.json` |
 
-## Versions
+## Version
 
-- 1.1.0 (19 November 2026): version accompanying the submission to *Systems*. Adds `p4_systems.py`, `data/published_cases.csv`, the demand map, the credibility assessment, the capacity-capped Monte Carlo variant, Figures 1 and 10 and the corresponding results; figures renumbered.
-- 1.0.0 (16 November 2026): first release.
+Release 2.0.0 (9 December 2026).
 
 ## Licenses
 
@@ -77,4 +86,4 @@ Data, results and figures (`data/`, `results/`, `figures/`): Creative Commons At
 
 Cite the article and the archived release (see `CITATION.cff`):
 
-Urrea, C. MultiRobot-Cobot-TCO-Screening: Economic Model, Digital-Twin Inputs and Verification Scripts, Version 1.1.0. Figshare, 2026. https://doi.org/10.6084/m9.figshare.35025634
+Urrea, C. MultiRobot-Cobot-TCO-Screening: Economic Model, Digital-Twin Inputs and Verification Scripts, Version 2.0.0. Figshare, 2026. https://doi.org/10.6084/m9.figshare.35025634

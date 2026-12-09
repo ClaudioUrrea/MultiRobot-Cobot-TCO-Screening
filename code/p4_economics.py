@@ -1,22 +1,37 @@
 #!/usr/bin/env python3
 """
 p4_economics.py -- single source of truth for every economic number in the article
-"Digital-Twin-Based Total Cost of Ownership and Risk Screening for Multi-Robot
-Collaborative Assembly Cells" (C. Urrea, submitted to Systems, 2026).
+"Configuring Multi-Robot Collaborative Assembly Systems under Demand Uncertainty:
+A Simulation-Based Total Cost of Ownership and Risk Screening Framework"
+(C. Urrea, Systems, 2026).
 
-All inputs are read from the data/ folder: digital-twin throughput series,
-operational inputs, itemized capital and operating cost (with the flag that
-marks items scaling with operating hours) and the financial, scenario and
-Monte Carlo parameters.
+Inputs are read from data/: digital-twin throughput series, operational inputs,
+itemized capital and operating cost (with the flag of items that scale with
+operating hours) and the financial, labor, renewal, Monte Carlo and stress-test
+parameters (parameters.json).
 
-Appraisal basis: ten-year cash flows, INCREMENTAL against a manual line that
-runs the same shift schedule, AFTER TAX with a straight-line depreciation
-shield and no tax credit for losses; 15% salvage at year ten.
+Appraisal basis:
+* Decision space: the status-quo manual line on one shift (M1), the manual line
+  on two and three shifts (M2, M3) and fifteen collaborative cells (N = 1..5
+  robots on one to three shifts).
+* Common reference: every alternative is appraised against M1 on ten-year,
+  after-tax cash flows, so that alternatives on different schedules are
+  directly comparable.
+* Explicit labor: two operators per shift on the manual line and one per shift
+  in the cell; the two incumbent operators fill positions first (day shift,
+  then evening); vacant positions are filled by hiring; a surplus incumbent is
+  redeployed (base) or released (alternative policy). Evening and night
+  positions carry a shift premium.
+* Explicit warranty cost on every unit sold at the defect rate of the system
+  that made it; the contribution margin is defined before direct assembly
+  labor and warranty.
+* Renewals: computing platform, depth cameras and network replaced in year 6;
+  robot arms replaced when cumulative operating hours reach the rated life.
+* Sales are capped by demand and by realized capacity in every year.
 
-Nature of the data: every input is a simulation output of the companion
-digital twin (doi:10.1109/ACCESS.2026.3754761) or a stated scenario parameter.
-No installation was costed, no accounting record was consulted and no person
-supplied data. The results are a pre-investment screening.
+Nature of the data: every operational input is a simulation output of the
+companion digital twin (doi:10.1109/ACCESS.2026.3754761) or a stated scenario
+parameter. No installation was costed and no person supplied data.
 """
 import csv
 import json
@@ -43,293 +58,440 @@ def _rows(name):
         return list(csv.DictReader(f))
 
 
+# ------------------------------------------------------------ technical inputs
 _dt = _rows("digital_twin_inputs.csv")
 N_RANGE = np.array([int(r["N"]) for r in _dt])
 EFFICIENCY = np.array([float(r["coordination_efficiency"]) for r in _dt])
 UNITS_SHIFT = np.array([int(r["units_per_shift"]) for r in _dt])
 SINGLE_RATE = _P["single_robot_rate_units_per_shift"]
 MANUAL_UNITS = _P["manual_units_per_shift"]
+DISRUPTED_UNITS = np.array(_P["disrupted_units_per_shift"])
 
-# ---------------------------------------------------------------- capital (k$)
-CAPEX_ITEMS = {r["item"]: [float(r[f"N{n}"]) for n in N_RANGE] for r in _rows("capex_items_kUSD.csv")}
+# ------------------------------------------------------------------ capital (k$)
+_cx = _rows("capex_items_kUSD.csv")
+CAPEX_ITEMS = {r["item"]: np.array([float(r[f"N{n}"]) for n in N_RANGE]) for r in _cx}
 CAPEX = np.sum(list(CAPEX_ITEMS.values()), axis=0)
-HARDWARE = [r["item"] for r in _rows("capex_items_kUSD.csv") if r["category"] == "Hardware"]
+HARDWARE = [r["item"] for r in _cx if r["category"] == "Hardware"]
 
-# ------------------------------------------------- operating cost (k$/yr, 1 shift)
-OPEX_ITEMS = {r["item"]: ([float(r[f"N{n}"]) for n in N_RANGE], r["scales_with_operating_hours"] == "1")
-              for r in _rows("opex_items_single_shift_kUSD_per_year.csv")}
-OPEX_FIXED = np.sum([np.array(v) for v, h in OPEX_ITEMS.values() if not h], axis=0)
-OPEX_HOURLY = np.sum([np.array(v) for v, h in OPEX_ITEMS.values() if h], axis=0)
+# ---------------------------------------------------- operating cost (k$/yr, 1 shift)
+_ox = _rows("opex_items_single_shift_kUSD_per_year.csv")
+OPEX_ITEMS = {r["item"]: (np.array([float(r[f"N{n}"]) for n in N_RANGE]),
+                          r["scales_with_operating_hours"] == "1") for r in _ox}
+_LAB = _P["labor"]
+LABOR_HOURLY_ITEMS = _LAB["hour_dependent_labor_items"]
+OPEX_FIXED = np.sum([v for v, h in OPEX_ITEMS.values() if not h], axis=0)
+OPEX_HOURLY = np.sum([v for v, h in OPEX_ITEMS.values() if h], axis=0)
+OPEX_HOURLY_LABOR = np.sum([OPEX_ITEMS[k][0] for k in LABOR_HOURLY_ITEMS], axis=0)
+OPEX_HOURLY_OTHER = OPEX_HOURLY - OPEX_HOURLY_LABOR
 OPEX_SINGLE = OPEX_FIXED + OPEX_HOURLY
+PM = OPEX_ITEMS["Preventive maintenance"][0]
+WEAR_ITEMS = ["Spare parts", "Calibration"]
+OPEX_WEAR = np.sum([OPEX_ITEMS[k][0] for k in WEAR_ITEMS], axis=0)
 
-# ------------------------------------------------------------------- schedule
+# --------------------------------------------------------------------- schedule
+SCHEDS = ("single", "dual", "triple")
+K_OF = {"single": 1, "dual": 2, "triple": 3}
 SHIFTS = {k: float(v) for k, v in _P["shifts_per_year"].items()}
-BASE_SCHED = _P["base_schedule"]
+H1 = SHIFTS["single"]                       # effective shifts per shift slot and year
+HOURS = _LAB["hours_per_shift"]
+PREMIUM = list(_LAB["shift_premium"])
+WAGE, WAGE_HIGH = _LAB["wage_usd_per_hour"], _LAB["wage_high_usd_per_hour"]
+OPS_MANUAL, OPS_CELL = _LAB["operators_per_shift_manual"], _LAB["operators_per_shift_cell"]
+INCUMBENTS = _LAB["incumbent_operators"]
+REDEPLOY_VALUE = _LAB["redeployment_value_usd_per_hour"]
 
-
-def opex_for(i, sched):
-    return OPEX_FIXED[i] + OPEX_HOURLY[i] * SHIFTS[sched] / SHIFTS["single"]
-
-
-OPEX_BASE = np.array([opex_for(i, s) for i, s in enumerate(BASE_SCHED)])
-
-# ------------------------------------------------------------ revenue/benefits
-PART_VALUE, GROSS_MARGIN = _P["part_value_usd"], _P["gross_margin"]
+# ------------------------------------------------------------- revenue and cost
+PART_VALUE, MARGIN = _P["part_value_usd"], _P["contribution_margin"]
 DEFECT_MANUAL, DEFECT_COBOT = _P["defect_rate_manual"], _P["defect_rate_cobot_nominal"]
-DEFECT_DISRUPTED, UNITS_DISRUPTED = _P["defect_rate_cobot_disrupted"], _P["disrupted_units_per_shift_N2"]
-WARRANTY = _P["warranty_cost_usd_per_defect"]          # $ per defective unit
-LABOR_REALLOC = _P["redeployment_allowance_kUSD"]       # k$/yr
+DEFECT_DISRUPTED = _P["defect_rate_cobot_disrupted"]
+WARRANTY = _P["warranty_cost_usd_per_defect"]
 
 DISCOUNT, HORIZON, SALVAGE_FRAC = _P["discount_rate"], int(_P["horizon_years"]), _P["salvage_fraction"]
 TAX_RATE, OPEX_ESC = _P["tax_rate"], _P["operating_cost_escalation"]
 RAMP = _P["ramp_first_three_months"]
 YEAR1_RAMP = (sum(RAMP) + (12 - len(RAMP))) / 12.0
+REF_DEMAND = _P["reference_demand_units"]
+
+_RN = _P["renewals"]
+IT_YEAR = int(_RN["it_refresh_year"])
+IT_COST = np.sum([CAPEX_ITEMS[k] for k in _RN["it_items"]], axis=0)
+ROBOT_LIFE_H = _RN["robot_rated_life_hours"]
+ARM_COST = np.sum([CAPEX_ITEMS[k] for k in _RN["robot_replacement_items"]], axis=0)
+EXPANSION_PREMIUM = _RN["expansion_premium"]
+
+# ------------------------------------------------------------------ alternatives
+M1 = ("manual", 0, "single")
+MANUAL_ALTS = [("manual", 0, s) for s in SCHEDS]
+DESIGNS = [("cell", n, s) for n in range(1, 6) for s in SCHEDS]
+ALL_ALTS = MANUAL_ALTS + DESIGNS
 
 
-def quality_savings(sched, d_cobot=DEFECT_COBOT):
-    """Defect reduction on the units the manual line made on the same schedule."""
-    return (DEFECT_MANUAL - d_cobot) * WARRANTY * MANUAL_UNITS * SHIFTS[sched] / 1000.0
+def label(alt):
+    tech, n, s = alt
+    k = K_OF[s]
+    return f"M{k}" if tech == "manual" else f"N{n}-{k}"
 
 
-def delta_gross(i, sched, units_shift=None, value=PART_VALUE, margin=GROSS_MARGIN):
-    u = UNITS_SHIFT[i] if units_shift is None else units_shift
-    return max(u - MANUAL_UNITS, 0) * SHIFTS[sched] * value * margin / 1000.0
+def units_shift(alt, units=None, manual_units=None):
+    tech, n, _ = alt
+    if tech == "manual":
+        return MANUAL_UNITS if manual_units is None else manual_units
+    return UNITS_SHIFT[n - 1] if units is None else units
 
 
-def cash_flows(i, sched=None, dg=None, capex=None, opex=None, tax=None,
-               qs=None, ls=None):
-    s = BASE_SCHED[i] if sched is None else sched
-    dg = delta_gross(i, s) if dg is None else dg
-    cx = CAPEX[i] if capex is None else capex
-    ox = opex_for(i, s) if opex is None else opex
-    tx = TAX_RATE if tax is None else tax
-    qs = quality_savings(s) if qs is None else qs
-    ls = LABOR_REALLOC if ls is None else ls
-    dep = cx / HORIZON
-    out = []
-    for y in range(1, HORIZON + 1):
-        ramp = YEAR1_RAMP if y == 1 else 1.0
-        pre = (dg + qs + ls) * ramp - ox * (1 + OPEX_ESC) ** (y - 1)
-        out.append(pre - max(0.0, pre - dep) * tx)
-    return np.array(out)
+def capacity(alt, theta=1.0, units=None, manual_units=None):
+    """Annual output (units/yr) at full load."""
+    f = theta if alt[0] == "cell" else 1.0
+    return f * units_shift(alt, units, manual_units) * SHIFTS[alt[2]]
 
 
-def npv_of(cf, cx, discount=None):
+def defect_rate(alt, d_cell=None):
+    return DEFECT_MANUAL if alt[0] == "manual" else (DEFECT_COBOT if d_cell is None else d_cell)
+
+
+# ------------------------------------------------------------------------ labor
+def labor(alt, policy="redeploy", wage=WAGE, prem=None, redeploy_value=REDEPLOY_VALUE):
+    """Annual operator cost (k$, year-1 prices) and redeployment credit for an
+    alternative. Positions are filled shift by shift; incumbents take the first
+    positions, hires the rest; surplus incumbents are redeployed or released."""
+    prem = PREMIUM if prem is None else prem
+    tech, _, s = alt
+    per_shift = OPS_MANUAL if tech == "manual" else OPS_CELL
+    shifts = [j for j in range(K_OF[s]) for _ in range(per_shift)]
+    hours = HOURS * H1                                         # paid effective hours per position-year
+    cost = sum(wage * (1 + prem[j]) * hours for j in shifts) / 1000.0
+    n_pos = len(shifts)
+    surplus = max(0, INCUMBENTS - n_pos)
+    hires = max(0, n_pos - INCUMBENTS)
+    credit = 0.0
+    if policy == "redeploy":
+        cost += surplus * wage * hours / 1000.0
+        credit = surplus * redeploy_value * hours / 1000.0
+    return dict(cost=cost, credit=credit, positions=n_pos, hires=hires,
+                redeployed=surplus if policy == "redeploy" else 0,
+                released=surplus if policy == "release" else 0,
+                night=sum(1 for j in shifts if j == 2), evening=sum(1 for j in shifts if j == 1))
+
+
+# ------------------------------------------------------------ operating cost of the cell
+def opex(alt, prem=None, pm_usage=False, wear_mult=1.0, opex_mult=1.0):
+    """First-year line-specific operating cost of the cell (k$/yr). Hour-dependent
+    items scale with the number of shift slots; technician and supervision time
+    on evening and night slots carry the shift premium."""
+    tech, n, s = alt
+    if tech == "manual":
+        return 0.0
+    prem = PREMIUM if prem is None else prem
+    i, k = n - 1, K_OF[s]
+    lab_factor = sum(1 + prem[j] for j in range(k))
+    fixed = OPEX_FIXED[i] + (PM[i] * (k - 1) if pm_usage else 0.0)
+    other = (OPEX_HOURLY_OTHER[i] - OPEX_WEAR[i]) * k + OPEX_WEAR[i] * k * wear_mult
+    return opex_mult * (fixed + other + OPEX_HOURLY_LABOR[i] * lab_factor)
+
+
+def opex_items_by_schedule(alt):
+    """Itemized first-year operating cost on the alternative's schedule (k$/yr)."""
+    tech, n, s = alt
+    i, k = n - 1, K_OF[s]
+    lab_factor = sum(1 + PREMIUM[j] for j in range(k))
+    out = {}
+    for name, (vals, hourly) in OPEX_ITEMS.items():
+        if not hourly:
+            out[name] = vals[i]
+        elif name in LABOR_HOURLY_ITEMS:
+            out[name] = vals[i] * lab_factor
+        else:
+            out[name] = vals[i] * k
+    return out
+
+
+# ------------------------------------------------------------- general engine
+def _as_path(demand):
+    if np.isscalar(demand):
+        return np.full(HORIZON, float(demand))
+    d = np.asarray(demand, dtype=float)
+    if len(d) < HORIZON:
+        d = np.concatenate([d, np.full(HORIZON - len(d), d[-1])])
+    return d[:HORIZON]
+
+
+def flows(plan, demand, theta=1.0, value=PART_VALUE, margin=MARGIN, wage=WAGE, policy="redeploy",
+          capex_mult=1.0, opex_mult=1.0, d_cell=None, prem=None, pm_usage=False, wear=False,
+          renewals=True, ramp=True, escalation=None, units=None, manual_units=None,
+          redeploy_value=REDEPLOY_VALUE, warranty=WARRANTY, life_years=None, it_cost_mult=1.0,
+          robot_life_h=None):
+    """Incremental pre-tax cash flows against M1, year by year.
+
+    plan: one alternative (constant over the horizon) or a list with one
+    alternative per year. Returns a dict with pre-tax flows, the capital
+    tranches (amount, time index, first year of use) and the components."""
+    T = HORIZON if life_years is None else life_years
+    if isinstance(plan, tuple):
+        plan = [plan] * T
+    D = _as_path(demand)[:T]
+    g = OPEX_ESC if escalation is None else escalation
+    rho1 = YEAR1_RAMP if ramp else 1.0
+    L0 = labor(M1, policy, wage, prem, redeploy_value)
+    comp = {k: np.zeros(T) for k in ("units", "units0", "contrib", "warranty", "labor", "credit", "opex", "renew")}
+    tranches = []
+    prev, first_cell_year, cum_h = M1, None, 0.0
+    life = ROBOT_LIFE_H if robot_life_h is None else robot_life_h
+    since = 0.0
+    for y in range(T):
+        alt = plan[y]
+        cap0 = capacity(M1, manual_units=manual_units)
+        cap = capacity(alt, theta, units, manual_units)
+        # capital tranches and ramp
+        r = 1.0
+        if alt[0] == "cell" and prev[0] != "cell":
+            tranches.append((CAPEX[alt[1] - 1] * capex_mult, y, y))
+            first_cell_year = y
+            cum_h = 0.0
+            since = 0.0
+            r = rho1
+            u = min(r * cap, D[y])
+        elif alt[0] == "cell" and alt[1] > prev[1]:
+            add = (CAPEX[alt[1] - 1] - CAPEX[prev[1] - 1]) * (1 + EXPANSION_PREMIUM) * capex_mult
+            tranches.append((add, y, y))
+            cap_prev = capacity(("cell", prev[1], alt[2]), theta, None, manual_units)
+            u = min(cap_prev + rho1 * (cap - cap_prev), D[y])
+        elif alt[0] == "manual" and alt != M1 and prev != alt and y == 0:
+            u = min(cap0 + rho1 * (cap - cap0), D[y])
+        else:
+            u = min(cap, D[y])
+        u0 = min(cap0, D[y])
+        esc = (1 + g) ** y
+        La = labor(alt, policy, wage, prem, redeploy_value)
+        comp["units"][y], comp["units0"][y] = u, u0
+        comp["contrib"][y] = (u - u0) * value * margin / 1000.0
+        comp["warranty"][y] = warranty * (DEFECT_MANUAL * u0 - defect_rate(alt, d_cell) * u) / 1000.0
+        comp["labor"][y] = (La["cost"] - L0["cost"]) * esc
+        comp["credit"][y] = La["credit"] * esc
+        if alt[0] == "cell":
+            hours_y = SHIFTS[alt[2]] * HOURS
+            wm = (1 + (cum_h + hours_y / 2) / _P["stress_tests"]["wear_doubling_hours"]) if wear else 1.0
+            comp["opex"][y] = opex(alt, prem, pm_usage, wm, opex_mult) * esc
+            if renewals:
+                if first_cell_year is not None and y - first_cell_year + 1 == IT_YEAR:
+                    comp["renew"][y] += IT_COST[alt[1] - 1] * capex_mult * it_cost_mult
+                if since + hours_y >= life:
+                    comp["renew"][y] += ARM_COST[alt[1] - 1] * capex_mult
+                    since = since + hours_y - life
+                else:
+                    since += hours_y
+            cum_h += hours_y
+        prev = alt
+    pre = comp["contrib"] + comp["warranty"] - comp["labor"] + comp["credit"] - comp["opex"] - comp["renew"]
+    return dict(pre=pre, tranches=tranches, T=T, **comp)
+
+
+def after_tax(f, tax=None):
+    """After-tax flows: straight-line depreciation of each tranche over the rest of
+    the horizon; no tax credit for losses."""
+    t = TAX_RATE if tax is None else tax
+    T = f["T"]
+    dep = np.zeros(T)
+    for amt, _, y0 in f["tranches"]:
+        dep[y0:] += amt / (T - y0)
+    pre = f["pre"]
+    return pre - t * np.maximum(0.0, pre - dep)
+
+
+def npv(f, discount=None, tax=None, salvage=None):
     d = DISCOUNT if discount is None else discount
-    pv = sum(c / (1 + d) ** y for y, c in enumerate(cf, start=1))
-    return -cx + pv + SALVAGE_FRAC * cx / (1 + d) ** HORIZON
+    s = SALVAGE_FRAC if salvage is None else salvage
+    T = f["T"]
+    F = after_tax(f, tax)
+    pv = np.sum(F / (1 + d) ** np.arange(1, T + 1))
+    cap = sum(a / (1 + d) ** t for a, t, _ in f["tranches"])
+    salv = s * sum(a for a, _, _ in f["tranches"]) / (1 + d) ** T
+    return pv - cap + salv
 
 
-def irr_of(cf, cx):
-    if npv_of(cf, cx, 1e-6) <= 0:
+def initial_capex(f):
+    return sum(a for a, t, _ in f["tranches"] if t == 0)
+
+
+def irr(f, tax=None):
+    if not f["tranches"] or npv(f, 1e-6, tax) <= 0:
         return float("nan")
     lo, hi = 1e-6, 10.0
-    for _ in range(300):
+    for _ in range(200):
         r = (lo + hi) / 2
-        if npv_of(cf, cx, discount=r) > 0: lo = r
-        else: hi = r
-    return lo * 100
+        if npv(f, r, tax) > 0:
+            lo = r
+        else:
+            hi = r
+    return 100 * lo
 
 
-def payback_of(cf, cx):
+def payback(f, tax=None):
+    """Month in which cumulative after-tax cash flow recovers the initial capital
+    (ramp weights in the first year)."""
+    cx = initial_capex(f)
+    if cx <= 0:
+        return float("nan")
+    F = after_tax(f, tax)
     cum = 0.0
-    for m in range(1, 12 * HORIZON + 1):
+    for m in range(1, 12 * f["T"] + 1):
         y = (m - 1) // 12
-        if m <= 3:    step = cf[0] / 12.0 * RAMP[m - 1] / YEAR1_RAMP
-        elif m <= 12: step = cf[0] / 12.0 / YEAR1_RAMP
-        else:         step = cf[y] / 12.0
+        if m <= 3:
+            step = F[0] / 12.0 * RAMP[m - 1] / YEAR1_RAMP
+        elif m <= 12:
+            step = F[0] / 12.0 / YEAR1_RAMP
+        else:
+            step = F[y] / 12.0
         if step > 0 and cum + step >= cx:
             return m - 1 + (cx - cum) / step
         cum += step
     return float("nan")
 
 
-def cumulative_monthly(i, months=36):
-    """Cumulative after-tax cash flow by month (k$), starting at -capex."""
-    cf, cx = cash_flows(i), CAPEX[i]
-    out, cum = [-cx], -cx
+def cumulative_monthly(alt, demand=None, months=42):
+    f = flows(alt, capacity(alt) if demand is None else demand)
+    F = after_tax(f)
+    out, cum = [-initial_capex(f)], -initial_capex(f)
     for m in range(1, months + 1):
         y = (m - 1) // 12
-        if m <= 3:    step = cf[0] / 12.0 * RAMP[m - 1] / YEAR1_RAMP
-        elif m <= 12: step = cf[0] / 12.0 / YEAR1_RAMP
-        else:         step = cf[y] / 12.0
-        cum += step; out.append(cum)
+        if m <= 3:
+            step = F[0] / 12.0 * RAMP[m - 1] / YEAR1_RAMP
+        elif m <= 12:
+            step = F[0] / 12.0 / YEAR1_RAMP
+        else:
+            step = F[y] / 12.0
+        cum += step
+        out.append(cum)
     return np.array(out)
 
 
-def results():
-    r = {k: [] for k in ("units_year", "revenue_m", "gross_k", "manual_gross",
-                         "delta_gross", "quality", "opex", "netcf", "npv", "irr",
-                         "payback")}
-    for i, s in enumerate(BASE_SCHED):
-        uy = UNITS_SHIFT[i] * SHIFTS[s]
-        r["units_year"].append(uy)
-        r["revenue_m"].append(uy * PART_VALUE / 1e6)
-        r["gross_k"].append(uy * PART_VALUE * GROSS_MARGIN / 1000)
-        r["manual_gross"].append(MANUAL_UNITS * SHIFTS[s] * PART_VALUE * GROSS_MARGIN / 1000)
-        r["delta_gross"].append(delta_gross(i, s))
-        r["quality"].append(quality_savings(s))
-        r["opex"].append(opex_for(i, s))
-        cf = cash_flows(i)
-        r["netcf"].append(cf.mean()); r["npv"].append(npv_of(cf, CAPEX[i]))
-        r["irr"].append(irr_of(cf, CAPEX[i])); r["payback"].append(payback_of(cf, CAPEX[i]))
-    return {k: np.array(v) for k, v in r.items()}
+def tco(alt, discount=None):
+    """Pre-tax present value of the cell's own costs over the horizon: capital,
+    operating cost, renewals, net of salvage (Equation 1 of the article)."""
+    if alt[0] == "manual":
+        return 0.0
+    d = DISCOUNT if discount is None else discount
+    f = flows(alt, capacity(alt))
+    disc = (1 + d) ** -np.arange(1, HORIZON + 1)
+    cx = CAPEX[alt[1] - 1]
+    return cx + np.sum((f["opex"] + f["renew"]) * disc) - SALVAGE_FRAC * cx * disc[-1]
 
 
-def multishift():
-    rows = {}
-    for i in (0, 1, 2):
-        rows[i] = []
-        for s in ("single", "dual", "triple"):
-            cf = cash_flows(i, sched=s)
-            rows[i].append((npv_of(cf, CAPEX[i]) / 1000, payback_of(cf, CAPEX[i]),
-                            irr_of(cf, CAPEX[i])))
-    return rows
+def levelized_cost(alt, demand=None, discount=None, policy="redeploy"):
+    """Pre-tax levelized cost of assembly per unit ($/unit): present value of the
+    line's capital, operating cost, renewals, operator labor and warranty, net of
+    salvage, divided by the present value of units sold."""
+    d = DISCOUNT if discount is None else discount
+    D = capacity(alt) if demand is None else demand
+    disc = (1 + d) ** -np.arange(1, HORIZON + 1)
+    f = flows(alt, D, policy=policy, ramp=False)
+    u = f["units"]
+    tech, n, s = alt
+    per_shift = OPS_MANUAL if tech == "manual" else OPS_CELL
+    shifts = [j for j in range(K_OF[s]) for _ in range(per_shift)]
+    lab = sum(WAGE * (1 + PREMIUM[j]) * HOURS * H1 for j in shifts) / 1000.0
+    esc = (1 + OPEX_ESC) ** np.arange(HORIZON)
+    warr = WARRANTY * defect_rate(alt) * u / 1000.0
+    cost = np.sum((lab * esc + f["opex"] + f["renew"] + warr) * disc)
+    if tech == "cell":
+        cx = CAPEX[n - 1]
+        cost += cx - SALVAGE_FRAC * cx * disc[-1]
+    return 1000.0 * cost / np.sum(u * disc)
 
 
-def breakeven():
-    """Annual cell output (k units) at which NPV = 0, and its share of capacity."""
-    out = []
-    for i, s in enumerate(BASE_SCHED):
-        lo, hi = 0.0, 3 * UNITS_SHIFT[i]
-        for _ in range(200):
-            mid = (lo + hi) / 2
-            v = npv_of(cash_flows(i, dg=delta_gross(i, s, units_shift=mid)), CAPEX[i])
-            if v < 0: lo = mid
-            else: hi = mid
-        out.append((hi * SHIFTS[s] / 1000.0, 100 * hi / UNITS_SHIFT[i], hi))
-    return out
+# ------------------------------------------------------------ convenience wrappers
+def appraise(alt, demand=None, **kw):
+    """NPV (k$), IRR (%), payback (months), PI and mean after-tax CF for a constant
+    alternative; demand defaults to its own nominal capacity (fully loaded)."""
+    D = capacity(alt) if demand is None else demand
+    f = flows(alt, D, **{k: v for k, v in kw.items() if k not in ("discount", "tax", "salvage")})
+    v = npv(f, kw.get("discount"), kw.get("tax"), kw.get("salvage"))
+    cx = initial_capex(f)
+    return dict(npv=v, irr=irr(f, kw.get("tax")), payback=payback(f, kw.get("tax")),
+                pi=(1 + v / cx) if cx > 0 else float("nan"), capex=cx,
+                netcf=after_tax(f, kw.get("tax")).mean(), flows=f)
 
 
-def disruption_adjusted():
-    """N = 2 with the disrupted campaign rate (547 u/shift) and simulated 0.8 % defects."""
-    i, s = 1, "single"
-    cf = cash_flows(i, dg=delta_gross(i, s, units_shift=UNITS_DISRUPTED),
-                    qs=quality_savings(s, d_cobot=DEFECT_DISRUPTED))
-    return npv_of(cf, CAPEX[i]), payback_of(cf, CAPEX[i]), irr_of(cf, CAPEX[i])
+def results_fully_loaded():
+    return {alt: appraise(alt) for alt in ALL_ALTS if alt != M1}
 
 
-def labor_release(i=1, wages=tuple(_P["labor_release"]["wages_per_hour"]),
-                  hours_per_shift=_P["labor_release"]["freed_hours_per_shift_N2"]):
-    """NPV if the operator-hours freed by the cell (P3: 16 -> 8 op-h/shift at N = 2)
-    were released at a fully loaded wage w instead of redeployed (not in base case)."""
-    s, out = BASE_SCHED[i], {}
-    for w in wages:
-        ls = LABOR_REALLOC + hours_per_shift * SHIFTS[s] * w / 1000.0
-        cf = cash_flows(i, ls=ls)
-        out[w] = (npv_of(cf, CAPEX[i]) / 1000, payback_of(cf, CAPEX[i]))
-    return out
+def decomposition(alt, demand=None):
+    """NPV against M1 = schedule value (M_k against M1) + automation value
+    (cell against M_k), all at the same demand."""
+    D = capacity(alt) if demand is None else demand
+    mk = ("manual", 0, alt[2])
+    total = appraise(alt, D)["npv"]
+    sched = 0.0 if mk == M1 else appraise(mk, D)["npv"]
+    return total, sched, total - sched
 
 
-def sensitivity(i=1, f=_P["one_way_change"]):
-    s = BASE_SCHED[i]
-    base = npv_of(cash_flows(i), CAPEX[i]) / 1000
+# ------------------------------------------------------------- annual cost statement
+def statement(alt, demand=None, policy="redeploy", wage=WAGE):
+    """Steady-state annual statement (k$, year-1 prices, no ramp or renewals)."""
+    D = capacity(alt) if demand is None else demand
+    tech, n, s = alt
+    u = min(capacity(alt), D)
+    rev = u * PART_VALUE / 1000.0
+    mat = u * PART_VALUE * (1 - MARGIN) / 1000.0
+    per_shift = OPS_MANUAL if tech == "manual" else OPS_CELL
+    shifts = [j for j in range(K_OF[s]) for _ in range(per_shift)]
+    line_lab = sum(wage * (1 + PREMIUM[j]) * HOURS * H1 for j in shifts) / 1000.0
+    La = labor(alt, policy, wage)
+    redeployed_cost = La["redeployed"] * wage * HOURS * H1 / 1000.0
+    warr = WARRANTY * defect_rate(alt) * u / 1000.0
+    ox = opex(alt)
+    result = rev - mat - line_lab - redeployed_cost + La["credit"] - warr - ox
+    return dict(units=u, revenue=rev, materials=mat, contribution=rev - mat, operators=len(shifts),
+                op_hours_shift=per_shift * HOURS, line_labor=line_lab, redeployed=La["redeployed"],
+                redeployed_cost=redeployed_cost, credit=La["credit"], hires=La["hires"],
+                warranty_rate=100 * defect_rate(alt), warranty=warr, opex=ox, result=result)
+
+
+# ------------------------------------------------------------------ sensitivity
+def sensitivity(alt=("cell", 2, "single"), demand=None, f=_P["one_way_change"]):
+    D = capacity(alt) if demand is None else demand
+    base = appraise(alt, D)["npv"] / 1000
+
     def v(**kw):
-        cx = kw.pop("capex", CAPEX[i]); d = kw.pop("discount", None)
-        return npv_of(cash_flows(i, capex=cx, **kw), cx, discount=d) / 1000
+        return appraise(alt, kw.pop("D", D), **kw)["npv"] / 1000
+    i = alt[1] - 1
     res = {
-        "Production volume": [v(dg=delta_gross(i, s, units_shift=UNITS_SHIFT[i] * k)) for k in (1 - f, 1 + f)],
-        "Part value": [v(dg=delta_gross(i, s, value=PART_VALUE * k)) for k in (1 - f, 1 + f)],
-        "Operating cost": [v(opex=opex_for(i, s) * k) for k in (1 - f, 1 + f)],
-        "Capital expenditure": [v(capex=CAPEX[i] * k) for k in (1 - f, 1 + f)],
+        "Cell output (digital twin)": [v(units=UNITS_SHIFT[i] * k) for k in (1 - f, 1 + f)],
+        "Manual-line output (digital twin)": [v(manual_units=MANUAL_UNITS * k) for k in (1 - f, 1 + f)],
+        "Unit contribution (value $\\times$ margin)": [v(margin=MARGIN * k) for k in (1 - f, 1 + f)],
+        "Operating cost": [v(opex_mult=k) for k in (1 - f, 1 + f)],
+        "Capital expenditure": [v(capex_mult=k) for k in (1 - f, 1 + f)],
         "Discount rate": [v(discount=DISCOUNT * k) for k in (1 - f, 1 + f)],
         "Tax rate": [v(tax=TAX_RATE * k) for k in (1 - f, 1 + f)],
-        "Quality savings": [v(qs=quality_savings(s) * k) for k in (1 - f, 1 + f)],
-        "Labor reallocation": [v(ls=LABOR_REALLOC * k) for k in (1 - f, 1 + f)],
+        "Warranty cost per defect": [v(warranty=WARRANTY * k) for k in (1 - f, 1 + f)],
+        "Redeployment value": [v(redeploy_value=REDEPLOY_VALUE * k) for k in (1 - f, 1 + f)],
     }
     return base, dict(sorted(res.items(), key=lambda kv: -abs(kv[1][1] - kv[1][0])))
 
 
-_MC = _P["monte_carlo"]
-MC_CV_VOLUME, MC_CAPEX_SD_FRAC, MC_OPEX_SD_FRAC = _MC["volume_cv"], _MC["capex_sd_fraction"], _MC["opex_sd_fraction"]
-MC_DRAWS, MC_SEED = int(_MC["draws"]), int(_MC["seed"])
-PV_LO, PV_HI = _MC["part_value_uniform"]
-
-
-def mc_inputs(n_sim=MC_DRAWS, seed=MC_SEED, rho_vp=0.0, cv_volume=MC_CV_VOLUME, i=1):
-    rng = np.random.default_rng(seed)
-    z = rng.standard_normal((n_sim, 2))
-    z2 = rho_vp * z[:, 0] + np.sqrt(1 - rho_vp ** 2) * z[:, 1]
-    vol_mu = UNITS_SHIFT[i] * SHIFTS[BASE_SCHED[i]]
-    volume = vol_mu * (1 + cv_volume * z[:, 0])
-    from math import erf
-    u = 0.5 * (1 + np.vectorize(erf)(z2 / np.sqrt(2)))       # Gaussian copula
-    value = PV_LO + (PV_HI - PV_LO) * u
-    capex = rng.normal(CAPEX[i], MC_CAPEX_SD_FRAC * CAPEX[i], n_sim)
-    opex = rng.normal(OPEX_BASE[i], MC_OPEX_SD_FRAC * OPEX_BASE[i], n_sim)
-    return volume, value, capex, opex
-
-
-def monte_carlo(n_sim=MC_DRAWS, seed=MC_SEED, rho_vp=0.0, cv_volume=MC_CV_VOLUME, i=1):
-    s = BASE_SCHED[i]
-    volume, value, capex, opex = mc_inputs(n_sim, seed, rho_vp, cv_volume, i)
-    manual = MANUAL_UNITS * SHIFTS[s]
-    dg = np.maximum(volume - manual, 0) * value * GROSS_MARGIN / 1000.0
-    out = np.array([npv_of(cash_flows(i, dg=dg[k], capex=capex[k], opex=opex[k]), capex[k])
-                    for k in range(n_sim)])
-    return out, np.column_stack([volume, value, capex, opex])
-
-
-def variance_shares(npv, X):
-    Z = (X - X.mean(0)) / X.std(0); y = (npv - npv.mean()) / npv.std()
-    beta, *_ = np.linalg.lstsq(np.column_stack([np.ones(len(y)), Z]), y, rcond=None)
-    src2 = beta[1:] ** 2
-    r2 = 1 - np.sum((y - np.column_stack([np.ones(len(y)), Z]) @ beta) ** 2) / np.sum(y ** 2)
-    return src2 / src2.sum(), r2
-
-
-def mc_summary(npv):
-    q = np.percentile(npv, [5, 25, 50, 75, 95]) / 1000
-    m, sd = npv.mean(), npv.std()
-    skew = np.mean(((npv - m) / sd) ** 3)
-    return dict(p5=q[0], p25=q[1], p50=q[2], p75=q[3], p95=q[4],
-                mean=m / 1000, p_neg=100 * np.mean(npv < 0),
-                p_gt05=100 * np.mean(npv > 500), p_gt1=100 * np.mean(npv > 1000),
-                skew=skew)
-
-
-SCENARIOS = _P["scenarios"]  # multipliers on volume, part value, capex, opex
-SCEN_WEIGHTS = _P["scenario_weights"]
-
-
-def scenarios(i=1):
-    s, out = BASE_SCHED[i], {}
-    for k, m in SCENARIOS.items():
-        cx = CAPEX[i] * m["capex"]
-        cf = cash_flows(i, dg=delta_gross(i, s, units_shift=UNITS_SHIFT[i] * m["vol"],
-                                          value=PART_VALUE * m["value"]),
-                        capex=cx, opex=opex_for(i, s) * m["opex"])
-        out[k] = dict(npv=npv_of(cf, cx) / 1000, irr=irr_of(cf, cx), pb=payback_of(cf, cx),
-                      volume=UNITS_SHIFT[i] * m["vol"] * SHIFTS[s] / 1000,
-                      value=PART_VALUE * m["value"], capex=cx, opex=opex_for(i, s) * m["opex"])
-    ev = sum(SCEN_WEIGHTS[k] * out[k]["npv"] for k in out)
-    return out, ev
-
-
-def report():
-    r = results()
-    print("Config  sched  u/yr    dGross  Qual  Opex   Capex NetCF  NPV$M  IRR  PB")
-    for i in range(5):
-        print(f"N={i+1}  {BASE_SCHED[i]:6s} {r['units_year'][i]:7.0f} {r['delta_gross'][i]:7.1f} "
-              f"{r['quality'][i]:5.1f} {r['opex'][i]:6.1f} {CAPEX[i]:5.0f} {r['netcf'][i]:5.0f} "
-              f"{r['npv'][i]/1000:6.2f} {r['irr'][i]:4.0f} {r['payback'][i]:5.1f}")
-    print("opex single:", OPEX_SINGLE, " fixed:", OPEX_FIXED, " hourly:", OPEX_HOURLY)
-    print("Multi-shift (NPV $M / PB mo / IRR %):")
-    for i, rows in multishift().items():
-        print(f"  N={i+1}: " + " | ".join(f"{a:.2f}/{b:.1f}/{c:.0f}" for a, b, c in rows))
-    print("Break-even:", [(round(a), round(b), round(c)) for a, b, c in breakeven()])
-    print("Disruption-adjusted N=2:", disruption_adjusted())
-    b, sens = sensitivity(); print("Sensitivity N=2, base", round(b, 3))
-    for k, v in sens.items(): print(f"  {k:22s} {v[0]:.2f} {v[1]:.2f}")
-    npv, X = monte_carlo(); print("MC:", {k: round(v, 3) for k, v in mc_summary(npv).items()})
-    sh, r2 = variance_shares(npv, X); print("  shares vol,val,capex,opex:", np.round(sh * 100, 1), "R2", round(r2, 3))
-    for rho in (-0.5,):
-        n2, _ = monte_carlo(rho_vp=rho); print(f"  rho={rho}:", {k: round(v, 3) for k, v in mc_summary(n2).items()})
-    for cv in (0.10, 0.25):
-        n3, _ = monte_carlo(cv_volume=cv); print(f"  cv={cv}:", {k: round(v, 3) for k, v in mc_summary(n3).items()})
-    print("Labor release N=2:", labor_release())
-    sc, ev = scenarios(); print("Scenarios:", {k: {a: round(b, 2) for a, b in v.items()} for k, v in sc.items()}, "EV", round(ev, 3))
-
-
 if __name__ == "__main__":
-    report()
+    print("M1 labor", labor(M1))
+    for alt in ALL_ALTS:
+        if alt == M1:
+            continue
+        a = appraise(alt)
+        print(f"{label(alt):6s} cap={capacity(alt):8.0f} capex={a['capex']:5.0f} NPV={a['npv']/1000:6.2f} "
+              f"IRR={a['irr']:6.1f} PB={a['payback']:5.1f} PI={a['pi']:5.2f} TCO={tco(alt):6.0f} "
+              f"LCU={levelized_cost(alt):5.2f}")
+    print("M1 LCU", levelized_cost(M1))
+
+
+def replacement_years(sched, life=None, T=None):
+    """Years (0-based) in which robot arms are replaced for a cell installed in
+    year 1 and run on `sched` throughout."""
+    life = ROBOT_LIFE_H if life is None else life
+    T = HORIZON if T is None else T
+    out, since = [], 0.0
+    hy = SHIFTS[sched] * HOURS
+    for y in range(T):
+        if since + hy >= life:
+            out.append(y)
+            since = since + hy - life
+        else:
+            since += hy
+    return out

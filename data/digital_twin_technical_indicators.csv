@@ -1,0 +1,6 @@
+N,workspace_utilisation_pct,bandwidth_utilisation_pct,planning_latency_ms,dt_sync_mean_ms,dt_sync_p95_ms,dt_sync_max_ms,separation_violations,disrupted_units_per_shift,disrupted_uptime_pct,concurrency_probability,source
+1,72,3.8,8.3,37,52,68,0,303.2,95.8,,"Urrea 2026, IEEE Access 14, 182424-182447; archive doi:10.6084/m9.figshare.33090107"
+2,85,6.2,9.7,42,67,89,0,547.0,95.8,,"Urrea 2026, IEEE Access 14, 182424-182447; archive doi:10.6084/m9.figshare.33090107"
+3,78,10.1,11.4,48,74,103,0,792.0,95.8,0.78,"Urrea 2026, IEEE Access 14, 182424-182447; archive doi:10.6084/m9.figshare.33090107"
+4,67,15.8,14.2,51,78,115,0,951.0,95.8,,"Urrea 2026, IEEE Access 14, 182424-182447; archive doi:10.6084/m9.figshare.33090107"
+5,62,22.3,16.8,54,82,127,0,1033.9,95.8,0.52,"Urrea 2026, IEEE Access 14, 182424-182447; archive doi:10.6084/m9.figshare.33090107"

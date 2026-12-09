@@ -1,0 +1,8 @@
+stress_test,N2-1,N2-2,N3-2,N3-3
+Base case,0.6343,1.7865,2.882,4.4718
+Preventive maintenance proportional to operating hours,0.6343,1.6867,2.7442,4.1963
+Wear-out: hour-dependent maintenance doubles at rated life,0.6252,1.7499,2.8293,4.3534
+"Shift premiums doubled (20\% evening, 30\% night)",0.6343,1.7424,2.8301,4.3423
+"Robot arm life of 20,000 operating hours",0.6343,1.7566,2.8372,4.4227
+"Obsolescence: seven-year life, no salvage",0.4431,1.3446,2.1781,3.4558
+All five combined,0.4382,1.1875,1.9633,3.037

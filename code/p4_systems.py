@@ -1,148 +1,182 @@
 #!/usr/bin/env python3
 """
-p4_systems.py -- credibility and system-design analyses added for the Systems
-version of the article (C. Urrea, 2026). Builds on p4_economics.py.
+p4_systems.py -- credibility and system-design analyses of the article
+(C. Urrea, Systems, 2026). Builds on p4_economics.py and p4_risk.py.
 
-1. verification_tests(): computerized-model verification (closed forms,
-   extreme conditions, homogeneity, monotonicity, an independent
-   re-implementation and Monte Carlo convergence).
-2. published_cases(): replication of the arithmetic of three independently
-   reported industrial cobot cases and their restatement on the appraisal
-   basis of this article.
-3. switching_values(): the value of each input at which the N = 2 NPV
-   reaches zero, and the tolerance of each configuration to an overstated
-   digital-twin throughput or an understated manual comparator.
-4. demand_map(): NPV of every (N, schedule) design when sales are capped by
-   annual demand, and the design that maximizes NPV at each demand level.
+1. verification_tests(): twelve checks of the computerized model.
+2. published_cases(): replication and restatement of three industrial cases.
+3. switching_values(), twin_tolerance(), breakeven_2d(): how far the inputs
+   may be wrong before the decision changes, jointly for cell and manual output.
+4. demand_map(): NPV-maximizing alternative (manual schedules included) by
+   annual demand, under redeployment or release of incumbent operators.
+5. adaptive policies on demand paths, stress tests, socio-technical criteria.
 """
 import csv
-from pathlib import Path
 
 import numpy as np
 
 import p4_economics as E
+import p4_risk as R
 
-SCHEDS = ("single", "dual", "triple")
+N2 = ("cell", 2, "single")
 
 
-# ------------------------------------------------------------------ helpers
 def _bisect(f, lo, hi, n=200):
     flo = f(lo)
     for _ in range(n):
         mid = (lo + hi) / 2
-        if (f(mid) > 0) == (flo > 0):
-            lo, flo = mid, f(mid)
+        fm = f(mid)
+        if (fm > 0) == (flo > 0):
+            lo, flo = mid, fm
         else:
             hi = mid
     return (lo + hi) / 2
 
 
-def npv_common(capex, benefit, opex, ramp=True):
-    """NPV, IRR and payback of a generic cobot project on this article's basis.
-    capex, benefit and opex in thousands of currency units."""
-    cf = E.cash_flows(1, dg=benefit, capex=capex, opex=opex, qs=0.0, ls=0.0)
-    if not ramp:
-        cf = cf.copy()
-    return E.npv_of(cf, capex), E.irr_of(cf, capex), E.payback_of(cf, capex)
+# ------------------------------------------------------- independent implementation
+def _independent_npv(n, sched):
+    """Second implementation in matrix form, reading every input again from the
+    data files (fully loaded design against the one-shift manual line)."""
+    import json
+    P = json.loads((E.DATA / "parameters.json").read_text())
+    cx_rows = list(csv.DictReader(open(E.DATA / "capex_items_kUSD.csv")))
+    ox_rows = list(csv.DictReader(open(E.DATA / "opex_items_single_shift_kUSD_per_year.csv")))
+    dt = list(csv.DictReader(open(E.DATA / "digital_twin_inputs.csv")))
+    k = {"single": 1, "dual": 2, "triple": 3}[sched]
+    col = f"N{n}"
+    capex = sum(float(r[col]) for r in cx_rows)
+    L = P["labor"]
+    prem = np.array(L["shift_premium"][:k])
+    lab_items = set(L["hour_dependent_labor_items"])
+    ox = 0.0
+    for r in ox_rows:
+        v = float(r[col])
+        if r["scales_with_operating_hours"] == "0":
+            ox += v
+        elif r["item"] in lab_items:
+            ox += v * np.sum(1 + prem)
+        else:
+            ox += v * k
+    h1 = P["shifts_per_year"]["single"]
+    u_cell = float(dt[n - 1]["units_per_shift"]) * h1 * k
+    u_man = P["manual_units_per_shift"] * h1
+    hrs = L["hours_per_shift"] * h1
+    w = L["wage_usd_per_hour"]
+    pos = np.repeat(np.arange(k), L["operators_per_shift_cell"])
+    cost_cell = np.sum(w * (1 + np.array(L["shift_premium"])[pos]) * hrs)
+    surplus = max(0, L["incumbent_operators"] - len(pos))
+    cost_cell += surplus * w * hrs
+    credit = surplus * L["redeployment_value_usd_per_hour"] * hrs
+    cost_man = L["incumbent_operators"] * w * hrs
+    T, r, t, g, s = P["horizon_years"], P["discount_rate"], P["tax_rate"], P["operating_cost_escalation"], P["salvage_fraction"]
+    y = np.arange(1, T + 1)
+    ramp = (sum(P["ramp_first_three_months"]) + 12 - 3) / 12
+    U = np.full(T, u_cell)
+    U[0] = min(ramp * u_cell, u_cell)
+    v, m, W = P["part_value_usd"], P["contribution_margin"], P["warranty_cost_usd_per_defect"]
+    esc = (1 + g) ** (y - 1)
+    pre = ((U - u_man) * v * m + W * (P["defect_rate_manual"] * u_man - P["defect_rate_cobot_nominal"] * U)) / 1000 \
+        - (cost_cell - cost_man) / 1000 * esc + credit / 1000 * esc - ox * esc
+    it = sum(float(r[col]) for r in cx_rows if r["item"] in P["renewals"]["it_items"])
+    pre[P["renewals"]["it_refresh_year"] - 1] -= it
+    arm = sum(float(r[col]) for r in cx_rows if r["item"] in P["renewals"]["robot_replacement_items"])
+    hy, since, life = P["shifts_per_year"][sched] * L["hours_per_shift"], 0.0, P["renewals"]["robot_rated_life_hours"]
+    for j in range(T):
+        if since + hy >= life:
+            pre[j] -= arm
+            since += hy - life
+        else:
+            since += hy
+    post = pre - t * np.clip(pre - capex / T, 0, None)
+    disc = (1 + r) ** -y
+    return -capex + post @ disc + s * capex * disc[-1]
 
 
-# ------------------------------------------------------ 1. verification tests
+# ------------------------------------------------------------- 1. verification
 def verification_tests():
     tests = []
-    i, s = 1, "single"
-    cx, ox = E.CAPEX[i], E.opex_for(i, s)
-    p = E.delta_gross(i, s) + E.quality_savings(s) + E.LABOR_REALLOC - ox
-    r, T = E.DISCOUNT, E.HORIZON
-    ann = (1 - (1 + r) ** -T) / r
+    alt = N2
+    D = E.capacity(alt)
+    cx = E.CAPEX[1]
+    r, T, t = E.DISCOUNT, E.HORIZON, E.TAX_RATE
+    A = (1 - (1 + r) ** -T) / r
+    p = E.statement(alt)["result"] - E.statement(E.M1)["result"]
 
-    # T1 closed form: no tax, no escalation, no ramp, no salvage
-    sv = (E.TAX_RATE, E.OPEX_ESC, E.YEAR1_RAMP, E.SALVAGE_FRAC)
-    E.TAX_RATE, E.OPEX_ESC, E.YEAR1_RAMP, E.SALVAGE_FRAC = 0.0, 0.0, 1.0, 0.0
-    eng = E.npv_of(E.cash_flows(i, tax=0.0), cx)
-    E.TAX_RATE, E.OPEX_ESC, E.YEAR1_RAMP, E.SALVAGE_FRAC = sv
-    cf_closed = -cx + p * ann
-    tests.append(("Closed-form annuity (no tax, escalation, ramp or salvage)", abs(eng - cf_closed), 1e-6))
+    f = E.flows(alt, D, escalation=0.0, ramp=False, renewals=False)
+    eng = E.npv(f, tax=0.0, salvage=0.0)
+    tests.append(("Closed form: annuity without tax, escalation, ramp, renewals or salvage", abs(eng - (-cx + p * A)), 1e-6))
 
-    # T2 closed form with tax and depreciation shield (profitable every year)
-    sv = (E.OPEX_ESC, E.YEAR1_RAMP)
-    E.OPEX_ESC, E.YEAR1_RAMP = 0.0, 1.0
-    eng = E.npv_of(E.cash_flows(i), cx)
-    E.OPEX_ESC, E.YEAR1_RAMP = sv
-    after = p - E.TAX_RATE * (p - cx / T)
-    closed = -cx + after * ann + E.SALVAGE_FRAC * cx / (1 + r) ** T
-    tests.append(("Closed form with tax and straight-line depreciation", abs(eng - closed), 1e-6))
+    eng = E.npv(f)
+    closed = -cx + (p - t * (p - cx / T)) * A + E.SALVAGE_FRAC * cx / (1 + r) ** T
+    tests.append(("Closed form: with tax and straight-line depreciation", abs(eng - closed), 1e-6))
 
-    # T3 IRR consistency
-    cf = E.cash_flows(i)
-    tests.append(("NPV evaluated at the computed IRR", abs(E.npv_of(cf, cx, E.irr_of(cf, cx) / 100)), 1e-3))
+    tests.append(("Statement identity: difference of annual statements against engine flow",
+                  float(np.max(np.abs(f["pre"] - p))), 1e-9))
 
-    # T4 payback consistency: cumulative monthly flow at payback equals zero
-    pb = E.payback_of(cf, cx)
-    cum = E.cumulative_monthly(i, months=int(np.ceil(pb)) + 1)
+    f = E.flows(alt, D)
+    i_ = E.irr(f) / 100
+    tests.append(("NPV evaluated at the computed IRR", abs(E.npv(f, discount=i_)), 1e-3))
+
+    pb = E.payback(f)
+    cum = E.cumulative_monthly(alt, months=int(np.ceil(pb)) + 1)
     m = int(np.floor(pb))
-    at_pb = cum[m] + (cum[m + 1] - cum[m]) * (pb - m)
-    tests.append(("Cumulative cash flow at the computed payback month", abs(at_pb), 1e-6))
+    tests.append(("Cumulative cash flow at the computed payback month", abs(cum[m] + (cum[m + 1] - cum[m]) * (pb - m)), 1e-6))
 
-    # T5 extreme condition: no benefit -> NPV equals discounted after-tax cost
-    cf0 = E.cash_flows(i, dg=0.0, qs=0.0, ls=0.0)
-    pv = sum(-ox * (1 + E.OPEX_ESC) ** (y - 1) / (1 + r) ** y for y in range(1, T + 1))
-    closed0 = -cx + pv + E.SALVAGE_FRAC * cx / (1 + r) ** T
-    tests.append(("Zero-benefit case equals discounted operating cost", abs(E.npv_of(cf0, cx) - closed0), 1e-6))
+    f0 = E.flows(alt, D, margin=0.0, warranty=0.0, redeploy_value=0.0)
+    disc = (1 + r) ** -np.arange(1, T + 1)
+    closed0 = -cx + np.sum(f0["pre"] * disc) + E.SALVAGE_FRAC * cx * disc[-1]
+    ok0 = np.all(f0["pre"] < 0)
+    tests.append(("Zero-benefit case against discounted cost (no tax credit)", abs(E.npv(f0) - closed0) + (0 if ok0 else 1), 1e-6))
 
-    # T6 homogeneity of degree one in all monetary inputs
     k = 3.7
-    a = E.npv_of(E.cash_flows(i), cx)
-    b = E.npv_of(E.cash_flows(i, dg=k * E.delta_gross(i, s), capex=k * cx, opex=k * ox,
-                             qs=k * E.quality_savings(s), ls=k * E.LABOR_REALLOC), k * cx)
-    tests.append(("Homogeneity: scaling every monetary input by 3.7", abs(b - k * a), 1e-6))
+    a = E.npv(E.flows(alt, D))
+    b = E.npv(E.flows(alt, D, value=k * E.PART_VALUE, wage=k * E.WAGE, warranty=k * E.WARRANTY,
+                      redeploy_value=k * E.REDEPLOY_VALUE, capex_mult=k, opex_mult=k, it_cost_mult=1.0))
+    tests.append(("Homogeneity: every monetary input scaled by 3.7", abs(b - k * a), 1e-6))
 
-    # T7 monotonicity over a grid
     g = np.linspace(0.5, 1.5, 21)
-    mono = [
-        np.all(np.diff([E.npv_of(E.cash_flows(i, dg=E.delta_gross(i, s, units_shift=E.UNITS_SHIFT[i] * f)), cx) for f in g]) >= 0),
-        np.all(np.diff([E.npv_of(E.cash_flows(i, dg=E.delta_gross(i, s, value=E.PART_VALUE * f)), cx) for f in g]) >= 0),
-        np.all(np.diff([E.npv_of(E.cash_flows(i, capex=cx * f), cx * f) for f in g]) <= 0),
-        np.all(np.diff([E.npv_of(E.cash_flows(i, opex=ox * f), cx) for f in g]) <= 0),
-        np.all(np.diff([E.npv_of(E.cash_flows(i), cx, discount=r * f) for f in g]) <= 0),
-    ]
-    tests.append(("Monotonicity in volume, price, capital, operating cost, discount rate", float(not all(mono)), 0.5))
+    v = lambda **kw: [E.appraise(alt, D, **{kk: (vv * x) for kk, vv in kw.items()})["npv"] for x in g]
+    mono = [np.all(np.diff([E.appraise(alt, 1e9, units=E.UNITS_SHIFT[1] * x)["npv"] for x in g]) >= 0),
+            np.all(np.diff(v(value=E.PART_VALUE)) >= 0),
+            np.all(np.diff(v(capex_mult=1.0)) <= 0),
+            np.all(np.diff(v(opex_mult=1.0)) <= 0),
+            np.all(np.diff(v(discount=E.DISCOUNT)) <= 0),
+            np.all(np.diff([E.appraise(alt, D, manual_units=E.MANUAL_UNITS * x)["npv"] for x in g]) <= 0)]
+    tests.append(("Monotonicity in cell output, price, capital, operating cost, discount rate and manual output",
+                  float(not all(mono)), 0.5))
 
-    # T8 independent re-implementation (vectorized, from the raw item tables)
     dev = 0.0
-    for j, sj in enumerate(E.BASE_SCHED):
-        dev = max(dev, abs(_independent_npv(j, sj) - E.npv_of(E.cash_flows(j), E.CAPEX[j])))
-    tests.append(("Independent vectorized re-implementation, all five designs", dev, 1e-6))
+    for alt2 in E.DESIGNS:
+        dev = max(dev, abs(_independent_npv(alt2[1], alt2[2]) - E.appraise(alt2)["npv"]))
+    tests.append(("Matrix re-implementation from the data files, fifteen designs", dev, 1e-6))
 
-    # T9 Monte Carlo convergence: 10,000 vs 100,000 draws with another seed
-    n1, _ = E.monte_carlo()
-    n2, _ = E.monte_carlo(n_sim=100_000, seed=2026)
-    s1, s2 = E.mc_summary(n1), E.mc_summary(n2)
-    tests.append(("Monte Carlo: loss probability, 10k (seed 42) vs 100k (seed 2026), points",
-                  abs(s1["p_neg"] - s2["p_neg"]), 0.5))
-    tests.append(("Monte Carlo: 5th percentile, 10k vs 100k draws, k$", abs(s1["p5"] - s2["p5"]) * 1000, 15.0))
-    return tests, dict(p_neg_10k=s1["p_neg"], p_neg_100k=s2["p_neg"], p5_10k=s1["p5"], p5_100k=s2["p5"],
-                       p95_10k=s1["p95"], p95_100k=s2["p95"])
+    dev = 0.0
+    for alt2 in E.ALL_ALTS:
+        if alt2 == E.M1:
+            continue
+        for Dd in (60000, 100000, 250000, E.capacity(alt2)):
+            dev = max(dev, abs(E.npv(E.flows(alt2, Dd, theta=0.9, value=14.0, capex_mult=1.1, opex_mult=0.95))
+                               - R.npv_vec(alt2, np.array([Dd]), 0.9, 14.0, 1.1, 0.95)[0]))
+    tests.append(("Vectorized Monte Carlo engine against scalar engine, seventeen alternatives", dev, 1e-6))
 
-
-def _independent_npv(j, sched):
-    """Second implementation: matrix form, items read again from the CSV files."""
-    rows = list(csv.DictReader(open(E.DATA / "capex_items_kUSD.csv")))
-    capex = sum(float(rw[f"N{j + 1}"]) for rw in rows)
-    rows = list(csv.DictReader(open(E.DATA / "opex_items_single_shift_kUSD_per_year.csv")))
-    factor = E.SHIFTS[sched] / E.SHIFTS["single"]
-    opex = sum(float(rw[f"N{j + 1}"]) * (factor if rw["scales_with_operating_hours"] == "1" else 1.0) for rw in rows)
-    sh = E.SHIFTS[sched]
-    benefit = ((E.UNITS_SHIFT[j] - E.MANUAL_UNITS) * sh * E.PART_VALUE * E.GROSS_MARGIN
-               + (E.DEFECT_MANUAL - E.DEFECT_COBOT) * E.WARRANTY * E.MANUAL_UNITS * sh) / 1000 + E.LABOR_REALLOC
-    y = np.arange(1, E.HORIZON + 1)
-    ramp = np.where(y == 1, (sum(E.RAMP) + 12 - len(E.RAMP)) / 12, 1.0)
-    pre = benefit * ramp - opex * (1 + E.OPEX_ESC) ** (y - 1)
-    post = pre - E.TAX_RATE * np.clip(pre - capex / E.HORIZON, 0, None)
-    disc = (1 + E.DISCOUNT) ** -y
-    return -capex + post @ disc + E.SALVAGE_FRAC * capex * disc[-1]
+    s1 = R.summary(R.run(alt, "loaded", R.draws()))
+    s2 = R.summary(R.run(alt, "loaded", R.draws(n=int(R.MC["convergence_draws"]), seed=int(R.MC["convergence_seed"]))))
+    tests.append(("Monte Carlo loss probability, $10^4$ vs.\\ $10^5$ draws (percentage points)", abs(s1["p_neg"] - s2["p_neg"]), 0.5))
+    tests.append(("Monte Carlo 5th percentile, $10^4$ vs.\\ $10^5$ draws", abs(s1["p5"] - s2["p5"]) * 1000, 15.0))
+    return tests, dict(s10k=s1, s100k=s2)
 
 
 # --------------------------------------------------------- 2. published cases
+def generic_npv(capex, benefit, opex):
+    """NPV, IRR, payback and PI of a generic project on the common basis of this
+    article (ten years, 8%, 27% tax, 3% escalation, 15% salvage, same ramp)."""
+    T = E.HORIZON
+    pre = np.array([benefit * (E.YEAR1_RAMP if y == 0 else 1.0) - opex * (1 + E.OPEX_ESC) ** y for y in range(T)])
+    f = dict(pre=pre, tranches=[(capex, 0, 0)], T=T)
+    v = E.npv(f)
+    return v, E.irr(f), E.payback(f), 1 + v / capex
+
+
 def published_cases():
     rows = list(csv.DictReader(open(E.DATA / "published_cases.csv")))
     out = []
@@ -152,165 +186,248 @@ def published_cases():
         if key == "martin2025":
             rep = [float(v) for v in rw["reported_value"].split(";")]
             rec = [-cx + (ben - ox), -cx + 2 * (ben - ox)]
-            simple_pb = 12 * cx / (ben - ox)
         elif key == "polonara2024":
             rep = [float(rw["reported_value"])]
-            per_unit = 3656.0 / 10000.0            # EUR of operator time per part, Table 3 of the source
-            rec = [cx / per_unit]
-            simple_pb = 12 * cx / (ben - ox)
+            rec = [cx / (3656.0 / 10000.0)]
         else:
             rep = [float(v) for v in rw["reported_value"].split(";")]
-            rec = [2 * ben, 85594.38 + 2 * ox]     # profitability test as written in the source
-            simple_pb = 12 * cx / (ben - ox)
-        npv, irr, pb = npv_common(cx / 1000, ben / 1000, ox / 1000)
-        out.append(dict(case=rw["case"], key=key, robots=int(rw["robots"]), currency=rw["currency"],
-                        capex=cx, capex_per_robot=cx / int(rw["robots"]), benefit=ben, opex=ox,
-                        reported=rep, recomputed=rec,
-                        max_dev=max(abs(a - b) for a, b in zip(rep, rec)) if key != "polonara2024" else abs(rep[0] - rec[0]),
-                        simple_pb=simple_pb, npv=npv, irr=irr, pb=pb, pi=npv / (cx / 1000)))
+            rec = [2 * ben, 85594.38 + 2 * ox]
+        npv, irr, pb, pi = generic_npv(cx / 1000, ben / 1000, ox / 1000)
+        out.append(dict(case=rw["case"], key=key, robots=int(rw["robots"]), capex=cx,
+                        capex_per_robot=cx / int(rw["robots"]), reported=rep, recomputed=rec,
+                        max_dev=max(abs(a - b) for a, b in zip(rep, rec)),
+                        simple_pb=12 * cx / (ben - ox), npv=npv, irr=irr, pb=pb, pi=pi))
     return out
 
 
 def own_designs_common():
-    r = E.results()
-    return [dict(case=f"N = {i + 1}", capex=E.CAPEX[i], capex_per_robot=E.CAPEX[i] / (i + 1),
-                 npv=r["npv"][i], irr=r["irr"][i], pb=r["payback"][i], pi=r["npv"][i] / E.CAPEX[i])
-            for i in range(5)]
-
-
-# ------------------------------------------------------- 3. switching values
-def switching_values(i=1):
-    s = E.BASE_SCHED[i]
-    cx, ox = E.CAPEX[i], E.opex_for(i, s)
-
-    def npv(**kw):
-        c = kw.pop("capex", cx)
-        d = kw.pop("discount", None)
-        return E.npv_of(E.cash_flows(i, capex=c, **kw), c, discount=d)
-
-    def dg_with(units=None, manual=None, value=E.PART_VALUE):
-        u = E.UNITS_SHIFT[i] if units is None else units
-        m = E.MANUAL_UNITS if manual is None else manual
-        return max(u - m, 0) * E.SHIFTS[s] * value * E.GROSS_MARGIN / 1000
-
-    out = {}
-    f = _bisect(lambda k: npv(dg=dg_with(units=E.UNITS_SHIFT[i] * k)), 0.0, 1.0)
-    out["Cell output (digital-twin throughput)"] = (E.UNITS_SHIFT[i] * f, "units/shift", E.UNITS_SHIFT[i], f - 1)
-    mm = _bisect(lambda m: npv(dg=dg_with(manual=m)), E.MANUAL_UNITS, E.UNITS_SHIFT[i])
-    out["Manual comparator output"] = (mm, "units/shift", E.MANUAL_UNITS, mm / E.MANUAL_UNITS - 1)
-    f = _bisect(lambda k: npv(dg=dg_with(value=E.PART_VALUE * k)), 0.0, 1.0)
-    out["Unit margin (part value x gross margin)"] = (E.PART_VALUE * E.GROSS_MARGIN * f, "$/unit",
-                                                      E.PART_VALUE * E.GROSS_MARGIN, f - 1)
-    f = _bisect(lambda k: npv(opex=ox * k), 1.0, 10.0)
-    out["Operating cost"] = (ox * f, "k$/yr", ox, f - 1)
-    f = _bisect(lambda k: npv(capex=cx * k), 1.0, 20.0)
-    out["Capital expenditure"] = (cx * f, "k$", cx, f - 1)
-    irr = E.irr_of(E.cash_flows(i), cx) / 100
-    out["Discount rate"] = (100 * irr, "%", 100 * E.DISCOUNT, irr / E.DISCOUNT - 1)
-    out["Quality savings"] = (None, "k$/yr", E.quality_savings(s), None) if npv(qs=0.0) > 0 else None
-    out["Redeployment allowance"] = (None, "k$/yr", E.LABOR_REALLOC, None) if npv(ls=0.0) > 0 else None
-    both = npv(qs=0.0, ls=0.0)
-    return out, dict(npv_no_qs=npv(qs=0.0), npv_no_ls=npv(ls=0.0), npv_no_qs_ls=both)
-
-
-def twin_tolerance():
-    """For each design on its base schedule: largest overstatement of the cell's
-    simulated throughput, and largest understatement of the manual comparator,
-    that leave NPV >= 0."""
     out = []
-    for i, s in enumerate(E.BASE_SCHED):
-        cx = E.CAPEX[i]
-
-        def v(u, m):
-            dg = max(u - m, 0) * E.SHIFTS[s] * E.PART_VALUE * E.GROSS_MARGIN / 1000
-            return E.npv_of(E.cash_flows(i, dg=dg), cx)
-        uf = _bisect(lambda k: v(E.UNITS_SHIFT[i] * k, E.MANUAL_UNITS), 0.0, 1.0)
-        mf = _bisect(lambda k: v(E.UNITS_SHIFT[i], E.MANUAL_UNITS * k), 1.0, E.UNITS_SHIFT[i] / E.MANUAL_UNITS)
-        out.append(dict(N=i + 1, sched=s, cell_overstatement=100 * (1 - uf), manual_understatement=100 * (mf - 1)))
+    for n in range(1, 6):
+        a = E.appraise(("cell", n, "single"))
+        out.append(dict(case=f"N = {n}", capex=E.CAPEX[n - 1], capex_per_robot=E.CAPEX[n - 1] / n,
+                        npv=a["npv"], irr=a["irr"], pb=a["payback"], pi=a["pi"]))
     return out
 
 
-# ------------------------------------------------------------ 4. demand map
-def npv_demand(i, sched, demand):
-    """NPV (k$) of design (N = i+1, schedule) when annual sales are capped at `demand` units."""
-    sh = E.SHIFTS[sched]
-    cell = min(E.UNITS_SHIFT[i] * sh, demand)
-    manual = min(E.MANUAL_UNITS * sh, demand)
-    dg = max(cell - manual, 0) * E.PART_VALUE * E.GROSS_MARGIN / 1000
-    qs = (E.DEFECT_MANUAL - E.DEFECT_COBOT) * E.WARRANTY * manual / 1000
-    return E.npv_of(E.cash_flows(i, sched=sched, dg=dg, qs=qs), E.CAPEX[i])
+# ------------------------------------------------------- 3. switching values
+def switching_values(alt=N2):
+    D = 1e9                                   # demand not binding: contract at least the cell's output
+    i = alt[1] - 1
+    nv = lambda **kw: E.appraise(alt, D, **kw)["npv"]
+    out = {}
+    f = _bisect(lambda x: nv(units=E.UNITS_SHIFT[i] * x), 0.2, 1.0)
+    out["Cell output"] = (E.UNITS_SHIFT[i] * f, E.UNITS_SHIFT[i], f - 1)
+    f = _bisect(lambda x: nv(manual_units=E.MANUAL_UNITS * x), 1.0, 3.0)
+    out["Manual-line output"] = (E.MANUAL_UNITS * f, E.MANUAL_UNITS, f - 1)
+    f = _bisect(lambda x: nv(margin=E.MARGIN * x), 0.1, 1.0)
+    out["Unit contribution"] = (E.PART_VALUE * E.MARGIN * f, E.PART_VALUE * E.MARGIN, f - 1)
+    f = _bisect(lambda x: nv(opex_mult=x), 1.0, 10.0)
+    out["Operating cost"] = (E.opex(alt) * f, E.opex(alt), f - 1)
+    f = _bisect(lambda x: nv(capex_mult=x), 1.0, 20.0)
+    out["Capital expenditure"] = (E.CAPEX[i] * f, E.CAPEX[i], f - 1)
+    ir = E.appraise(alt)["irr"] / 100
+    out["Discount rate"] = (100 * ir, 100 * E.DISCOUNT, ir / E.DISCOUNT - 1)
+    extra = dict(no_warranty=E.appraise(alt, warranty=0.0)["npv"],
+                 no_redeploy=E.appraise(alt, redeploy_value=0.0)["npv"],
+                 no_both=E.appraise(alt, warranty=0.0, redeploy_value=0.0)["npv"])
+    return out, extra
 
 
-def demand_map(demands=None):
+def twin_tolerance():
+    """Largest overstatement of simulated cell throughput and understatement of
+    manual output that keep NPV >= 0 (fully loaded, demand not binding)."""
+    out = []
+    for alt in E.DESIGNS:
+        i = alt[1] - 1
+        nv = lambda **kw: E.appraise(alt, 1e9, **kw)["npv"]
+        if nv(units=E.UNITS_SHIFT[i] * 0.05) > 0:
+            uf = 0.0
+        else:
+            uf = _bisect(lambda x: nv(units=E.UNITS_SHIFT[i] * x), 0.05, 1.0)
+        mf = _bisect(lambda x: nv(manual_units=E.MANUAL_UNITS * x), 1.0, 12.0) if nv(manual_units=E.MANUAL_UNITS * 12) < 0 else 12.0
+        out.append(dict(alt=alt, cell_overstatement=100 * (1 - uf), manual_understatement=100 * (mf - 1)))
+    return out
+
+
+def breakeven_2d(alt=N2, manual=np.arange(150, 501, 5)):
+    """Cell output (units/shift) at which NPV = 0 for each manual-line output,
+    demand not binding. Returns the frontier and a linear fit."""
+    i = alt[1] - 1
+    fr = []
+    for m in manual:
+        nv = lambda u: E.appraise(alt, 1e9, units=u, manual_units=m)["npv"]
+        fr.append(_bisect(nv, 1.0, 3000.0))
+    fr = np.array(fr)
+    b, a = np.polyfit(manual, fr, 1)
+    resid = np.max(np.abs(fr - (a + b * manual)))
+    return manual, fr, a, b, resid
+
+
+def npv_grid_2d(alt=N2, cell=np.arange(200, 701, 10), manual=np.arange(150, 551, 10)):
+    return cell, manual, np.array([[E.appraise(alt, 1e9, units=u, manual_units=m)["npv"] for u in cell] for m in manual])
+
+
+# ------------------------------------------------------------- 4. demand map
+def demand_map(demands=None, policy="redeploy", wage=E.WAGE):
     if demands is None:
         demands = np.arange(20_000, 600_001, 1_000)
-    grid = {(i, s): np.array([npv_demand(i, s, d) for d in demands]) for i in range(5) for s in SCHEDS}
-    keys = list(grid)
-    M = np.vstack([np.zeros(len(demands))] + [grid[k] for k in keys])   # row 0: do not invest
-    opts = [None] + keys
+    alts = [a for a in E.ALL_ALTS if a != E.M1]
+    grid = {a: R.npv_vec(a, demands.astype(float), policy=policy, wage=wage) for a in alts}
+    M = np.vstack([np.zeros(len(demands))] + [grid[a] for a in alts])
+    opts = [E.M1] + alts
     best = [opts[j] for j in M.argmax(0)]
-    best_val = M.max(0)
-    # bands of constant optimal design
-    bands, start = [], 0
+    bv = M.max(0)
+    bands, st = [], 0
     for k in range(1, len(demands) + 1):
-        if k == len(demands) or best[k] != best[start]:
-            bands.append((demands[start], demands[k - 1], best[start], best_val[start], best_val[k - 1]))
-            start = k
-    # minimum demand for NPV >= 0 per design
+        if k == len(demands) or best[k] != best[st]:
+            bands.append((demands[st], demands[k - 1], best[st], bv[st], bv[k - 1]))
+            st = k
     min_dem = {}
-    for k in keys:
-        pos = np.where(grid[k] >= 0)[0]
-        min_dem[k] = demands[pos[0]] if len(pos) else None
-    return demands, grid, best, best_val, bands, min_dem
+    for a in alts:
+        pos = np.where(grid[a] >= 0)[0]
+        min_dem[a] = demands[pos[0]] if len(pos) else None
+    return demands, grid, best, bv, bands, min_dem
 
 
-def capacity(i, sched):
-    return E.UNITS_SHIFT[i] * E.SHIFTS[sched]
+def closed_form_threshold(alt=("cell", 1, "single")):
+    """Pre-tax closed-form approximation of the demand at which a single-shift
+    cell breaks even against M1 (no tax, escalation, ramp or renewals)."""
+    r, T, s = E.DISCOUNT, E.HORIZON, E.SALVAGE_FRAC
+    A = (1 - (1 + r) ** -T) / r
+    C = E.CAPEX[alt[1] - 1]
+    p_star = C * (1 - s * (1 + r) ** -T) / A
+    vm = E.PART_VALUE * E.MARGIN
+    cap0 = E.capacity(E.M1)
+    La = E.labor(alt)
+    num = 1000 * (p_star - La["credit"] + E.opex(alt)) + cap0 * (vm - E.WARRANTY * E.DEFECT_MANUAL)
+    return num / (vm - E.WARRANTY * E.DEFECT_COBOT), p_star
 
 
-def report():
+# ------------------------------------------------- 5. adaptive policy and paths
+_MAP_CACHE = {}
+
+
+def map_best(D, policy="redeploy"):
+    if policy not in _MAP_CACHE:
+        d, _, best, *_ = demand_map(policy=policy)
+        _MAP_CACHE[policy] = (d, best)
+    d, best = _MAP_CACHE[policy]
+    j = int(np.clip(np.searchsorted(d, D, side="right") - 1, 0, len(d) - 1))
+    return best[j]
+
+
+def adaptive(path):
+    """Rolling re-optimization: at the start of each year, choose the alternative
+    that maximizes NPV over the whole horizon, holding past decisions fixed and
+    assuming that demand stays at the current year's level. Robots are added,
+    never removed; the schedule may change without capital."""
+    T = E.HORIZON
+    hist = []
+    for y in range(T):
+        cur = hist[-1] if hist else E.M1
+        n_cur = cur[1] if cur[0] == "cell" else 0
+        cands = ([E.M1] if n_cur == 0 else []) + [a for a in E.DESIGNS if a[1] >= n_cur]
+        assumed = np.concatenate([np.asarray(path[:y], dtype=float), np.full(T - y, float(path[y]))])
+        best, bv = None, -np.inf
+        for c in cands:
+            v = E.npv(E.flows(hist + [c] * (T - y), assumed))
+            if v > bv + 1e-9:
+                best, bv = c, v
+        hist.append(best)
+    return hist
+
+
+R.POLICIES = {
+    "Install $N = 1$ now": R.fixed(("cell", 1, "single")),
+    "Install $N = 2$ now": R.fixed(("cell", 2, "single")),
+    "Install $N = 3$ now": R.fixed(("cell", 3, "single")),
+    "Adaptive: re-optimize each year": adaptive,
+}
+
+
+def stress_tests(alts=(("cell", 2, "single"), ("cell", 2, "dual"), ("cell", 3, "dual"), ("cell", 3, "triple"))):
+    ST = E._P["stress_tests"]
+    out = {}
+    for a in alts:
+        D = E.capacity(a)
+        v = lambda **kw: E.npv(E.flows(a, D, **{k: x for k, x in kw.items() if k != "salvage"}),
+                               salvage=kw.get("salvage")) / 1000
+        out[a] = {
+            "Base case": v(),
+            "Preventive maintenance proportional to operating hours": v(pm_usage=True),
+            "Wear-out: hour-dependent maintenance doubles at rated life": v(wear=True),
+            "Shift premiums doubled (20\\% evening, 30\\% night)": v(prem=[0.0, 0.20, 0.30]),
+            "Robot arm life of 20,000 operating hours": v(robot_life_h=ST["short_robot_life_hours"]),
+            "Obsolescence: seven-year life, no salvage": v(life_years=ST["obsolescence_life_years"], salvage=0.0),
+            "All five combined": v(pm_usage=True, wear=True, prem=[0.0, 0.20, 0.30],
+                                   robot_life_h=ST["short_robot_life_hours"],
+                                   life_years=ST["obsolescence_life_years"], salvage=0.0),
+        }
+    return out
+
+
+def coherent_scenarios(alt=N2):
+    ST = E._P["stress_tests"]
+    out = {}
+    D = E.capacity(alt)
+    for name, key in (("Downturn", "downturn"), ("Growth", "growth")):
+        p = ST[key]
+        f = E.flows(alt, D * p["demand"], theta=p["capacity"], value=E.PART_VALUE * p["value"],
+                    capex_mult=p["costs"], opex_mult=p["costs"])
+        v = E.npv(f)
+        out[name] = dict(npv=v / 1000, irr=E.irr(f), pb=E.payback(f))
+    f = E.flows(alt, D, units=E.DISRUPTED_UNITS[alt[1] - 1], d_cell=E.DEFECT_DISRUPTED)
+    out["Disrupted operating rate"] = dict(npv=E.npv(f) / 1000, irr=E.irr(f), pb=E.payback(f))
+    for w in (E.WAGE, E.WAGE_HIGH):
+        f = E.flows(alt, D, policy="release", wage=w)
+        out[f"Release at {w:.0f}"] = dict(npv=E.npv(f) / 1000, irr=E.irr(f), pb=E.payback(f))
+    return out
+
+
+# ---------------------------------------------------- 6. socio-technical criteria
+SOCIO_ALTS = [E.M1, ("manual", 0, "dual"), ("cell", 1, "single"), ("cell", 2, "single"), ("cell", 3, "single"),
+              ("cell", 1, "dual"), ("cell", 2, "dual"), ("cell", 3, "dual"), ("cell", 3, "triple")]
+
+
+def socio_technical():
+    tech = {int(r["N"]): r for r in csv.DictReader(open(E.DATA / "digital_twin_technical_indicators.csv"))}
+    ops = {r["quantity"]: r for r in csv.DictReader(open(E.DATA / "operational_inputs_N2.csv"))}
+    rows = []
+    for a in SOCIO_ALTS:
+        L = E.labor(a)
+        u = E.units_shift(a)
+        per = E.OPS_MANUAL if a[0] == "manual" else E.OPS_CELL
+        row = dict(alt=a, npv=0.0 if a == E.M1 else E.appraise(a)["npv"] / 1000,
+                   hires=L["hires"], redeployed=L["redeployed"], night=L["night"],
+                   oph100=100 * per * E.HOURS / u)
+        if a[0] == "manual":
+            row.update(reba=ops["reba"]["manual"], inj=ops["injuries_projected"]["manual"],
+                       turn=ops["turnover_projected"]["manual"], sync="--")
+        else:
+            n = a[1]
+            row.update(reba=ops["reba"]["nominal"] if n == 2 else "n.s.",
+                       inj=ops["injuries_projected"]["nominal"] if n == 2 else "n.s.",
+                       turn=ops["turnover_projected"]["nominal"] if n == 2 else "n.s.",
+                       sync=tech[n]["dt_sync_max_ms"])
+        rows.append(row)
+    return rows
+
+
+if __name__ == "__main__":
     tests, mc = verification_tests()
-    print("Verification tests (deviation, tolerance, pass):")
     for name, dev, tol in tests:
-        print(f"  {name:80s} {dev:.3g}  {tol}  {dev <= tol}")
-    print("  MC convergence:", {k: round(float(v), 3) for k, v in mc.items()})
-    print("Published cases:")
+        print(f"{name[:85]:85s} {dev:.3g} {tol} {dev <= tol}")
     for c in published_cases():
-        print(f"  {c['case']:16s} rep={c['reported']} rec={[round(x, 2) for x in c['recomputed']]} "
-              f"simplePB={c['simple_pb']:.1f} NPV={c['npv']:.1f}k IRR={c['irr']:.0f} PB={c['pb']:.1f} PI={c['pi']:.2f} "
-              f"capex/robot={c['capex_per_robot']:.0f}")
+        print(c["case"], c["reported"], [round(x, 2) for x in c["recomputed"]], round(c["pb"], 1), round(c["irr"]), round(c["pi"], 2))
     for d in own_designs_common():
-        print(f"  {d['case']}: PI={d['pi']:.2f} capex/robot={d['capex_per_robot']:.0f}")
-    sv, extra = switching_values()
-    print("Switching values N=2:")
-    for k, v in sv.items():
-        print(" ", k, v if v is None else tuple(None if x is None else (round(x, 3) if isinstance(x, float) else x) for x in v))
-    print(" ", {k: round(v, 1) for k, v in extra.items()})
-    print("Twin tolerance:", [{k: (round(v, 1) if isinstance(v, float) else v) for k, v in t.items()} for t in twin_tolerance()])
-    d, grid, best, bv, bands, mind = demand_map()
-    print("Demand bands:")
-    for a, b, k, v0, v1 in bands:
-        print(f"  {a:>7}-{b:>7}: " + ("no investment" if k is None else f"N={k[0] + 1} {k[1]:6s}") + f" NPV {v0 / 1000:.2f}->{v1 / 1000:.2f} M")
-    print("Min demand for NPV>=0:", {f"N{k[0] + 1}-{k[1]}": v for k, v in mind.items()})
-
-
-if __name__ == "__main__":
-    report()
-
-
-# ------------------------------------------- 5. capacity-capped Monte Carlo
-def monte_carlo_capped(i=1):
-    """Base Monte Carlo draws, with annual output capped at the simulated
-    capacity of the design (upside volume cannot exceed what the cell makes)."""
-    s = E.BASE_SCHED[i]
-    volume, value, capex, opex = E.mc_inputs(i=i)
-    cap = E.UNITS_SHIFT[i] * E.SHIFTS[s]
-    vol = np.minimum(volume, cap)
-    manual = E.MANUAL_UNITS * E.SHIFTS[s]
-    dg = np.maximum(vol - manual, 0) * value * E.GROSS_MARGIN / 1000.0
-    return np.array([E.npv_of(E.cash_flows(i, dg=dg[k], capex=capex[k], opex=opex[k]), capex[k])
-                     for k in range(len(vol))])
-
-
-if __name__ == "__main__":
-    print("Capped MC:", {k: round(float(v), 3) for k, v in E.mc_summary(monte_carlo_capped()).items()})
+        print(d["case"], round(d["pb"], 1), round(d["irr"]), round(d["pi"], 2), round(d["capex_per_robot"]))
+    sv, ex = switching_values()
+    print({k: tuple(round(x, 3) for x in v) for k, v in sv.items()}, {k: round(v) for k, v in ex.items()})
+    for t in twin_tolerance():
+        print(E.label(t["alt"]), round(t["cell_overstatement"], 1), round(t["manual_understatement"], 1))
+    m, fr, a, b, res = breakeven_2d()
+    print("2D frontier: u_cell = %.1f + %.3f u_manual (max resid %.2f)" % (a, b, res))
+    print("closed form N1 threshold", closed_form_threshold())
+    for b_ in demand_map()[4]:
+        print(b_[0], b_[1], E.label(b_[2]), round(b_[3] / 1000, 2), round(b_[4] / 1000, 2))
+    print(coherent_scenarios())

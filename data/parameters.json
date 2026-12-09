@@ -1,26 +1,57 @@
 {
   "single_robot_rate_units_per_shift": 307,
   "manual_units_per_shift": 228,
+  "scheduled_days_per_year": 240,
+  "effective_utilization": 0.8,
   "shifts_per_year": {
     "single": 192.0,
-    "dual": 383.0,
-    "triple": 574.5
+    "dual": 384.0,
+    "triple": 576.0
   },
-  "base_schedule": [
-    "single",
-    "single",
-    "dual",
-    "dual",
-    "dual"
-  ],
   "part_value_usd": 15.0,
-  "gross_margin": 0.22,
+  "contribution_margin": 0.22,
   "defect_rate_manual": 0.032,
   "defect_rate_cobot_nominal": 0.006,
   "defect_rate_cobot_disrupted": 0.008,
-  "disrupted_units_per_shift_N2": 547.0,
+  "disrupted_units_per_shift": [
+    303.2,
+    547.0,
+    792.0,
+    951.0,
+    1033.9
+  ],
   "warranty_cost_usd_per_defect": 30.0,
-  "redeployment_allowance_kUSD": 25.0,
+  "labor": {
+    "hours_per_shift": 8.0,
+    "operators_per_shift_manual": 2,
+    "operators_per_shift_cell": 1,
+    "incumbent_operators": 2,
+    "wage_usd_per_hour": 28.0,
+    "wage_high_usd_per_hour": 45.0,
+    "shift_premium": [
+      0.0,
+      0.1,
+      0.15
+    ],
+    "redeployment_value_usd_per_hour": 16.3,
+    "hour_dependent_labor_items": [
+      "Technician time",
+      "Supervision time"
+    ]
+  },
+  "renewals": {
+    "it_refresh_year": 6,
+    "it_items": [
+      "Compute platform",
+      "Depth cameras",
+      "Network"
+    ],
+    "robot_rated_life_hours": 35000.0,
+    "robot_replacement_items": [
+      "Robots (UR5e)"
+    ],
+    "expansion_premium": 0.1
+  },
   "discount_rate": 0.08,
   "horizon_years": 10,
   "salvage_fraction": 0.15,
@@ -31,53 +62,63 @@
     0.6,
     0.8
   ],
+  "reference_demand_units": 100000,
   "monte_carlo": {
     "draws": 10000,
     "seed": 42,
-    "volume_cv": 0.165,
+    "convergence_draws": 100000,
+    "convergence_seed": 2026,
+    "demand_cv": 0.165,
+    "demand_cv_variants": [
+      0.1,
+      0.25
+    ],
+    "capacity_pert": [
+      0.75,
+      0.95,
+      1.0
+    ],
     "part_value_uniform": [
       12.0,
       18.0
     ],
-    "capex_sd_fraction": 0.0885,
-    "opex_sd_fraction": 0.1,
-    "correlated_variant_rho": -0.5,
-    "volume_cv_variants": [
-      0.1,
-      0.25
+    "capex_cv": 0.15,
+    "opex_cv": 0.1,
+    "rho_demand_price_variants": [
+      -0.25,
+      -0.5,
+      -0.75
     ]
   },
   "one_way_change": 0.2,
-  "scenarios": {
-    "Pessimistic": {
-      "vol": 0.7,
+  "stress_tests": {
+    "downturn": {
+      "demand": 0.7,
       "value": 0.85,
-      "capex": 1.1,
-      "opex": 1.1
+      "costs": 1.1,
+      "capacity": 0.85
     },
-    "Base": {
-      "vol": 1.0,
-      "value": 1.0,
-      "capex": 1.0,
-      "opex": 1.0
-    },
-    "Optimistic": {
-      "vol": 1.25,
+    "growth": {
+      "demand": 1.25,
       "value": 1.1,
-      "capex": 0.95,
-      "opex": 0.95
-    }
+      "costs": 0.95,
+      "capacity": 1.0
+    },
+    "obsolescence_life_years": 7,
+    "wear_doubling_hours": 35000.0,
+    "short_robot_life_hours": 20000.0
   },
-  "scenario_weights": {
-    "Pessimistic": 0.25,
-    "Base": 0.5,
-    "Optimistic": 0.25
-  },
-  "labor_release": {
-    "freed_hours_per_shift_N2": 8.0,
-    "wages_per_hour": [
-      28.0,
-      45.0
-    ]
+  "demand_paths": {
+    "growth_example": [
+      30000,
+      46667,
+      63333,
+      80000
+    ],
+    "moderate_growth_rate": 0.05,
+    "decline_start_year": 6,
+    "decline_rate": 0.15,
+    "fluctuation_cv": 0.165,
+    "fluctuation_ar1": 0.5
   }
 }
