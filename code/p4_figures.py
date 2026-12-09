@@ -39,11 +39,11 @@ def save(fig, name):
 def fig_framework():
     from matplotlib.patches import FancyBboxPatch
     fig, ax = plt.subplots(figsize=(W_FULL, 3.9))
-    ax.set_xlim(0, 10); ax.set_ylim(0, 6.5); ax.axis("off")
+    ax.set_xlim(-0.12, 10.12); ax.set_ylim(0, 6.5); ax.axis("off")
 
     def box(x, y, w, h, title, lines, fc, ls="-"):
         ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.02,rounding_size=0.12",
-                                    fc=fc, ec="#404040", lw=0.7, ls=ls))
+                                    fc=fc, ec="#404040", lw=0.7, ls=ls, clip_on=False))
         ax.text(x + w / 2, y + h - 0.12, title, ha="center", va="top", fontweight="bold", fontsize=6.9)
         ax.text(x + w / 2, y + h - 0.42, "\n".join(lines), ha="center", va="top", fontsize=5.9, linespacing=1.22)
 
