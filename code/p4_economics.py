@@ -219,20 +219,23 @@ def flows(plan, demand, theta=1.0, value=PART_VALUE, margin=MARGIN, wage=WAGE, p
           capex_mult=1.0, opex_mult=1.0, d_cell=None, prem=None, pm_usage=False, wear=False,
           renewals=True, ramp=True, escalation=None, units=None, manual_units=None,
           redeploy_value=REDEPLOY_VALUE, warranty=WARRANTY, life_years=None, it_cost_mult=1.0,
-          robot_life_h=None):
+          robot_life_h=None, ramp_factor=None, capex_add=0.0, extra=0.0):
     """Incremental pre-tax cash flows against M1, year by year.
 
     plan: one alternative (constant over the horizon) or a list with one
     alternative per year. Returns a dict with pre-tax flows, the capital
-    tranches (amount, time index, first year of use) and the components."""
+    tranches (amount, time index, first year of use) and the components.
+    ramp_factor overrides the year-one ramp factor, capex_add (k$) is added to
+    the initial capital of a cell, and extra (k$/yr, year-1 prices, escalated)
+    is an additional annual pre-tax benefit credited while a cell operates."""
     T = HORIZON if life_years is None else life_years
     if isinstance(plan, tuple):
         plan = [plan] * T
     D = _as_path(demand)[:T]
     g = OPEX_ESC if escalation is None else escalation
-    rho1 = YEAR1_RAMP if ramp else 1.0
+    rho1 = (YEAR1_RAMP if ramp_factor is None else ramp_factor) if ramp else 1.0
     L0 = labor(M1, policy, wage, prem, redeploy_value)
-    comp = {k: np.zeros(T) for k in ("units", "units0", "contrib", "warranty", "labor", "credit", "opex", "renew")}
+    comp = {k: np.zeros(T) for k in ("units", "units0", "contrib", "warranty", "labor", "credit", "opex", "renew", "extra")}
     tranches = []
     prev, first_cell_year, cum_h = M1, None, 0.0
     life = ROBOT_LIFE_H if robot_life_h is None else robot_life_h
@@ -244,7 +247,7 @@ def flows(plan, demand, theta=1.0, value=PART_VALUE, margin=MARGIN, wage=WAGE, p
         # capital tranches and ramp
         r = 1.0
         if alt[0] == "cell" and prev[0] != "cell":
-            tranches.append((CAPEX[alt[1] - 1] * capex_mult, y, y))
+            tranches.append((CAPEX[alt[1] - 1] * capex_mult + capex_add, y, y))
             first_cell_year = y
             cum_h = 0.0
             since = 0.0
@@ -271,6 +274,7 @@ def flows(plan, demand, theta=1.0, value=PART_VALUE, margin=MARGIN, wage=WAGE, p
             hours_y = SHIFTS[alt[2]] * HOURS
             wm = (1 + (cum_h + hours_y / 2) / _P["stress_tests"]["wear_doubling_hours"]) if wear else 1.0
             comp["opex"][y] = opex(alt, prem, pm_usage, wm, opex_mult) * esc
+            comp["extra"][y] = extra * esc
             if renewals:
                 if first_cell_year is not None and y - first_cell_year + 1 == IT_YEAR:
                     comp["renew"][y] += IT_COST[alt[1] - 1] * capex_mult * it_cost_mult
@@ -281,7 +285,8 @@ def flows(plan, demand, theta=1.0, value=PART_VALUE, margin=MARGIN, wage=WAGE, p
                     since += hours_y
             cum_h += hours_y
         prev = alt
-    pre = comp["contrib"] + comp["warranty"] - comp["labor"] + comp["credit"] - comp["opex"] - comp["renew"]
+    pre = (comp["contrib"] + comp["warranty"] - comp["labor"] + comp["credit"] - comp["opex"] - comp["renew"]
+           + comp["extra"])
     return dict(pre=pre, tranches=tranches, T=T, **comp)
 
 

@@ -16,7 +16,7 @@ def _otf_to_ttf(src, dst):
     from fontTools.ttLib import TTFont, newTable
     from fontTools.pens.cu2quPen import Cu2QuPen
     from fontTools.pens.ttGlyphPen import TTGlyphPen
-    font = TTFont(src)
+    font = TTFont(src, recalcTimestamp=False)
     gs = font.getGlyphSet()
     glyf, order = {}, font.getGlyphOrder()
     for name in order:

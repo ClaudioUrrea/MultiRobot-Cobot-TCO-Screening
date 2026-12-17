@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Figures for P4 (Systems, 2026). Every plotted value comes from
-p4_economics.py, p4_risk.py and p4_systems.py, or from the digital-twin inputs
-archived with the companion study. Style: figure_style.aplicar()."""
+p4_economics.py, p4_risk.py, p4_systems.py and p4_robustness.py.
+Style: figure_style.aplicar()."""
 from pathlib import Path
 
 import numpy as np
@@ -14,6 +14,7 @@ import figure_style as EF
 import p4_economics as E
 import p4_risk as R
 import p4_systems as S
+import p4_robustness as X
 
 EF.aplicar()
 C = EF.PALETTE
@@ -31,7 +32,7 @@ def panel(ax, s, x=-0.13):
 
 
 def save(fig, name):
-    fig.savefig(OUT / f"{name}.pdf")
+    fig.savefig(OUT / f"{name}.pdf", metadata={"CreationDate": None})
     plt.close(fig)
     print("saved", name)
 
@@ -54,7 +55,7 @@ def fig_framework():
     light = ["#dce6f2", "#fbe5d6", "#e2f0d9", "#ede7f6", "#f2f2f2"]
     box(0.0, 4.55, 3.1, 1.35, "Market subsystem", ["Demand level and path", "Part value, contribution margin", "Sales capped by demand"], light[0])
     box(0.0, 2.75, 3.1, 1.6, "Technical subsystem", ["Digital twin of the cell", "Throughput, defects, uptime", "Capacity realization, bounded", "by nominal capacity"], light[1])
-    box(0.0, 0.75, 3.1, 1.8, "Work organization", ["Operators per shift: 2 manual, 1 cell", "Incumbents redeployed or released", "Hires; evening and night premiums", "Ergonomic and social indicators"], light[2])
+    box(0.0, 0.75, 3.1, 1.8, "Work organization", ["Operators per shift: 2 manual, 1 cell", "Incumbents redeployed or released", "Hires; evening and night premiums", "Ergonomic and social indicators,", "as constraints and priced"], light[2])
     box(3.6, 5.35, 2.8, 0.85, "Design alternatives", ["Manual M1 (status quo), M2, M3", "Cells: $N = 1$ to $5$; 1 to 3 shifts"], "white")
     box(3.6, 2.0, 2.8, 3.1, "Appraisal model", ["Common reference: M1",
         "Capital, operating cost, renewals", "Explicit labor and warranty", "After-tax cash flow, 10 years",
@@ -62,8 +63,8 @@ def fig_framework():
         "Demand paths, adaptive policy"], light[3])
     box(3.6, 0.75, 2.8, 1.0, "Financial parameters", ["Tax, discount rate,", "escalation, salvage"], "white")
     box(6.9, 2.0, 3.1, 3.1, "Decision outputs", ["NPV, TCO, cost per unit", "Loss probability, 95% interval",
-        "Probability of being optimal", "Best alternative by demand", "Social criteria, reported apart",
-        "Two-variable acceptance region"], light[0])
+        "Probability of being optimal", "Best alternative by demand", "Cost of socio-technical constraints",
+        "Acceptance region and pilot rule"], light[0])
     box(6.9, 0.75, 3.1, 1.0, "Credibility assessment", ["Twelve verification checks", "Published-case replication"], light[4], ls="--")
     arrow(3.1, 5.0, 3.6, 4.6); arrow(3.1, 3.55, 3.6, 3.55); arrow(3.1, 1.65, 3.6, 2.3)
     arrow(5.0, 5.35, 5.0, 5.1); arrow(5.0, 1.75, 5.0, 2.0)
@@ -71,57 +72,6 @@ def fig_framework():
     ax.text(5.0, 0.35, "System boundary: one product family and one cell; flows measured against the status-quo manual line (M1)",
             ha="center", va="center", fontsize=6.6, style="italic")
     save(fig, "Fig1_System_Framework")
-
-
-def fig_throughput():
-    fig, (a, b) = plt.subplots(1, 2, figsize=(W_FULL, 2.4))
-    x = np.arange(5)
-    a.bar(x, E.UNITS_SHIFT, 0.6, color=C[0], label="Simulated, nominal")
-    a.plot(x, E.DISRUPTED_UNITS, ls="none", marker="_", ms=14, mew=1.4, color=C[1], label="Simulated, disrupted")
-    a.plot(x, E.SINGLE_RATE * E.N_RANGE, color=C[3], marker="o", ms=3, label="Linear scaling (307$N$)")
-    for i, u in enumerate(E.UNITS_SHIFT):
-        a.text(i, u - 40, str(u), ha="center", va="top", fontsize=6.5, color="white")
-    a.set_xticks(x, CFG); a.set_ylabel("Throughput (units/shift)"); a.set_ylim(0, 1700)
-    a.legend(loc="upper left")
-    panel(a, "(a)")
-    b.plot(x, E.EFFICIENCY * 100, color=C[0], marker="o", ms=4)
-    for i, e in enumerate(E.EFFICIENCY * 100):
-        b.text(i, e + 1.5, f"{e:.1f}", ha="center", fontsize=6.5)
-    b.set_xticks(x, CFG); b.set_ylabel("Coordination efficiency (%)"); b.set_ylim(60, 106)
-    panel(b, "(b)")
-    fig.tight_layout(w_pad=2.0)
-    save(fig, "Fig2_Throughput_Scaling")
-
-
-def fig_disrupted():
-    names = ["Throughput\n(units/shift)", "Defect rate\n(%)", "Energy\n(kWh/shift)", "Uptime\n(%)"]
-    nom = np.array([554, 0.6, 31.2, 98.5]); dis = np.array([547.0, 0.8, 32.8, 95.9])
-    fig = plt.figure(figsize=(W_FULL, 3.7))
-    gs = fig.add_gridspec(2, 4, height_ratios=[1, 0.9], hspace=0.75, wspace=0.6)
-    for k in range(4):
-        ax = fig.add_subplot(gs[0, k])
-        ax.bar([0, 1], [nom[k], dis[k]], 0.6, color=[C[0], C[1]])
-        ax.set_xticks([0, 1], ["Nominal", "Disrupted"], fontsize=6.5)
-        ax.set_title(names[k], fontsize=7)
-        top = max(nom[k], dis[k]) * 1.22
-        ax.set_ylim(0, top)
-        for i, v in enumerate((nom[k], dis[k])):
-            ax.text(i, v + top * 0.02, f"{v:g}", ha="center", fontsize=6.5)
-        if k == 0:
-            panel(ax, "(a)", -0.35)
-    ax = fig.add_subplot(gs[1, :])
-    pct = dis / nom * 100
-    y = np.arange(4)
-    ax.axvspan(90, 110, color="#e6e6e6", label="$\\pm$10% band")
-    ax.barh(y, pct, 0.55, color=[C[2] if 90 <= p <= 110 else C[3] for p in pct])
-    ax.axvline(100, color="black", lw=0.8, ls="--")
-    for i, p in enumerate(pct):
-        ax.text(max(p, 110) + 1, i, f"{p:.1f}%", va="center", fontsize=7)
-    ax.set_yticks(y, [n.replace("\n", " ") for n in names]); ax.invert_yaxis()
-    ax.set_xlim(70, 145); ax.set_xlabel("Disrupted value as a percentage of the nominal value")
-    ax.legend(loc="lower right")
-    panel(ax, "(b)")
-    save(fig, "Fig3_Nominal_vs_Disrupted")
 
 
 def fig_costs():
@@ -165,7 +115,7 @@ def fig_costs():
     b.legend(fontsize=5.8, loc="upper left", handlelength=1.0)
     panel(b, "(b)")
     fig.tight_layout(w_pad=2.0)
-    save(fig, "Fig4_Cost_Composition")
+    save(fig, "FigS1_Cost_Composition")
 
 
 def fig_appraisal():
@@ -186,7 +136,7 @@ def fig_appraisal():
     b.set_xticks(x, lab, fontsize=6.5); b.set_ylabel("Levelized assembly cost (\\$/unit)"); b.set_ylim(0, 3.8)
     panel(b, "(b)")
     fig.tight_layout(w_pad=2.0)
-    save(fig, "Fig5_Appraisal_Alternatives")
+    save(fig, "Fig2_Appraisal_Alternatives")
 
 
 def fig_cumulative():
@@ -203,24 +153,7 @@ def fig_cumulative():
     ax.set_ylabel("Cumulative after-tax cash flow (k\\$)")
     ax.set_xlim(0, 48); ax.legend(loc="upper left", fontsize=6.5)
     fig.tight_layout()
-    save(fig, "Fig6_Cumulative_Cash_Flow")
-
-
-def fig_decomposition():
-    fig, ax = plt.subplots(figsize=(W_FULL, 2.5))
-    alts = [("cell", n, s) for s in ("dual", "triple") for n in E.N_RANGE]
-    x = np.arange(len(alts))
-    tot, sch, aut = zip(*[E.decomposition(a) for a in alts])
-    sch, aut, tot = np.array(sch) / 1000, np.array(aut) / 1000, np.array(tot) / 1000
-    ax.bar(x, aut, 0.6, color=C[0], label="Automation value (cell against $M_k$)")
-    ax.bar(x, sch, 0.6, bottom=np.where(sch < 0, 0, aut), color=C[3], label="Schedule value ($M_k$ against M1)")
-    ax.plot(x, tot, ls="none", marker="D", ms=3.5, color="black", label="NPV against M1")
-    ax.axhline(0, color="black", lw=0.5)
-    ax.set_xticks(x, [f"$N = {a[1]}$\n{SHIFT_LAB[a[2]]}" for a in alts], fontsize=6)
-    ax.set_ylabel("NPV, fully loaded (M\\$)")
-    ax.legend(loc="upper left", fontsize=6.5)
-    fig.tight_layout()
-    save(fig, "Fig7_Decomposition")
+    save(fig, "FigS2_Cumulative_Cash_Flow")
 
 
 def fig_tornado():
@@ -238,7 +171,7 @@ def fig_tornado():
     ax.set_xlabel("NPV for $N = 2$ on one shift (M\\$)"); ax.set_xlim(0.0, 1.25)
     ax.legend(loc="lower right")
     fig.tight_layout()
-    save(fig, "Fig7_Sensitivity_Tornado")
+    save(fig, "Fig3_Sensitivity_Tornado")
 
 
 def fig_montecarlo():
@@ -268,7 +201,7 @@ def fig_montecarlo():
     b.legend(loc="lower right", fontsize=6)
     panel(b, "(b)")
     fig.tight_layout(w_pad=2.0)
-    save(fig, "Fig8_MonteCarlo_N2")
+    save(fig, "Fig4_MonteCarlo_N2")
 
 
 def fig_risk_designs():
@@ -297,7 +230,7 @@ def fig_risk_designs():
     a.legend(handles=hs, loc="upper left", fontsize=6.5)
     panel(a, "(a)", -0.09); panel(b, "(b)", -0.09)
     fig.tight_layout(h_pad=1.2)
-    save(fig, "Fig9_Risk_by_Design")
+    save(fig, "Fig5_Risk_by_Design")
 
 
 def fig_demand():
@@ -339,7 +272,7 @@ def fig_demand():
     b.legend(loc="upper left", fontsize=5.8)
     panel(b, "(b)")
     fig.tight_layout(w_pad=1.2)
-    save(fig, "Fig10_Demand_Map")
+    save(fig, "Fig6_Demand_Map")
 
 
 def fig_paths():
@@ -370,33 +303,72 @@ def fig_paths():
     b.legend(fontsize=5.4, loc="upper center", bbox_to_anchor=(0.5, -0.28), ncol=2, handlelength=1.0)
     panel(b, "(b)")
     fig.tight_layout(w_pad=1.5)
-    save(fig, "Fig11_Demand_Paths")
+    save(fig, "Fig7_Demand_Paths")
 
 
 def fig_breakeven2d():
+    from matplotlib.colors import ListedColormap, BoundaryNorm
+    from matplotlib.patches import Patch
     cell, man, G = S.npv_grid_2d()
     m, fr, a0, b0, _ = S.breakeven_2d()
     sv, _ = S.switching_values()
-    fig, ax = plt.subplots(figsize=(W_085, 3.0))
+    fig, (ax, bx) = plt.subplots(1, 2, figsize=(W_FULL * 1.18, 2.95), gridspec_kw=dict(width_ratios=[1.12, 1.0]))
+    # (a) NPV surface, frontier, pilot band, demand cut-offs
     cs = ax.contourf(man, cell, G.T / 1000, levels=[-3, -1, -0.5, 0, 0.25, 0.5, 0.75, 1.0, 1.5], cmap="RdYlBu", alpha=0.75)
-    c0 = ax.contour(man, cell, G.T / 1000, levels=[0], colors="black", linewidths=1.2)
-    cb = fig.colorbar(cs, ax=ax, pad=0.02); cb.set_label("NPV, $N = 2$, 1 shift (M\\$)")
+    ax.contour(man, cell, G.T / 1000, levels=[0], colors="black", linewidths=1.2)
+    cb = fig.colorbar(cs, ax=ax, pad=0.02, fraction=0.05); cb.set_label("NPV, $N = 2$, 1 shift (M\\$)")
+    cb.ax.tick_params(labelsize=6.5)
+    mm = np.arange(150, 551, 5.0)
+    up, lo = [], []
+    for x in mm:
+        y0 = a0 + b0 * x
+        yu, yl = y0, y0
+        for _ in range(30):
+            yu = y0 + X.pilot_test(20, 20, 0.15, 0.15, yu, x, b0, a0)["margin"]
+            yl = y0 - X.pilot_test(20, 20, 0.15, 0.15, yl, x, b0, a0)["margin"]
+        up.append(yu); lo.append(yl)
+    ax.fill_between(mm, lo, up, color="0.25", alpha=0.28, lw=0)
+    for D, ls in ((E.REF_DEMAND, "--"), (80000, ":")):
+        xm = X.max_manual_output(D)
+        ax.plot([xm, xm], [a0 + b0 * xm, 700], ls=ls, color="black", lw=0.9)
+        ax.text(xm - 6, 690, f"{D / 1000:.0f}k", rotation=90, fontsize=6, va="top", ha="right")
     ax.plot(E.MANUAL_UNITS, E.UNITS_SHIFT[1], "o", ms=5, mfc="white", mec="black")
-    ax.annotate("Digital twin\n(228, 554)", (E.MANUAL_UNITS, E.UNITS_SHIFT[1]), xytext=(160, 620), fontsize=6.3,
+    ax.annotate("Digital twin\n(228, 554)", (E.MANUAL_UNITS, E.UNITS_SHIFT[1]), xytext=(158, 615), fontsize=6.3,
                 arrowprops=dict(arrowstyle="-", lw=0.5))
     sc, sm = sv["Cell output"][0], sv["Manual-line output"][0]
     ax.plot([sm], [sc], "x", ms=6, mew=1.4, color=C[3])
-    ax.annotate("One-at-a-time\nthresholds combined", (sm, sc), xytext=(380, 250), fontsize=6.3,
+    ax.annotate("One-at-a-time\nthresholds combined", (sm, sc), xytext=(400, 245), fontsize=6.3,
                 arrowprops=dict(arrowstyle="-", lw=0.5))
     ax.plot(E.MANUAL_UNITS, E.DISRUPTED_UNITS[1], "s", ms=3, color="black")
-    ax.text(300, 640, f"NPV = 0: $u_c$ = {a0:.0f} + {b0:.3f} $u_0$", fontsize=6.5)
+    ax.text(160, 215, f"NPV = 0: $u_c$ = {a0:.0f} + {b0:.3f} $u_0$", fontsize=6.5)
     ax.set_xlabel("Manual-line output $u_0$ (units/shift)"); ax.set_ylabel("Cell output $u_c$ (units/shift)")
     ax.set_xlim(150, 550); ax.set_ylim(200, 700)
-    fig.tight_layout()
-    save(fig, "Fig12_Breakeven_2D")
+    panel(ax, "(a)", x=-0.2)
+    # (b) NPV-maximizing alternative at the reference demand
+    man2, cell2, idx, opts, _, _ = X.best_design_grid()
+    shown = [E.M1, ("manual", 0, "dual"), ("cell", 2, "dual"), ("cell", 3, "single"), ("cell", 1, "dual"), ("cell", 2, "single")]
+    cols = ["#d9d9d9", "#9e9e9e", "#f4c7a1", "#b7d7a8", "#c9b3d9", "#9ec5e8"]
+    labs = ["M1 (no investment)", "M2", "$N = 2$, 2 shifts", "$N = 3$, 1 shift", "$N = 1$, 2 shifts", "$N = 2$, 1 shift"]
+    code = np.full(idx.shape, -1)
+    for k, a in enumerate(shown):
+        code[idx == opts.index(a)] = k
+    assert (code >= 0).all(), sorted({E.label(opts[i]) for i in np.unique(idx[code < 0])})
+    bx.pcolormesh(man2, cell2, code.T, cmap=ListedColormap(cols), norm=BoundaryNorm(np.arange(-0.5, 6.5), 6), shading="nearest",
+                  rasterized=True)
+    bx.plot(mm, a0 + b0 * mm, color="black", lw=1.0)
+    bx.plot(E.MANUAL_UNITS, E.UNITS_SHIFT[1], "o", ms=5, mfc="white", mec="black")
+    bx.plot(E.MANUAL_UNITS, E.DISRUPTED_UNITS[1], "s", ms=3, color="black")
+    bx.set_xlabel("Manual-line output $u_0$ (units/shift)")
+    bx.set_xlim(150, 550); bx.set_ylim(200, 700); bx.set_yticklabels([])
+    bx.legend(handles=[Patch(fc=c, ec="0.4", lw=0.4, label=l) for c, l in zip(cols[::-1], labs[::-1])], loc="lower right",
+              fontsize=5.8, frameon=True, framealpha=0.92, edgecolor="0.6", borderpad=0.4, handlelength=1.2)
+    panel(bx, "(b)", x=-0.06)
+    fig.tight_layout(w_pad=0.6)
+    save(fig, "Fig8_Acceptance_Region")
 
 
 if __name__ == "__main__":
-    for f in (fig_framework, fig_throughput, fig_disrupted, fig_costs, fig_appraisal, fig_cumulative,
+    for f in (fig_framework, fig_costs, fig_appraisal, fig_cumulative,
               fig_tornado, fig_montecarlo, fig_risk_designs, fig_demand, fig_paths, fig_breakeven2d):
+        # Fig1-Fig8: figures of the article in order of citation; FigS1-FigS2: Supplementary Materials
         f()

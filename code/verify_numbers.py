@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Recompute every number quoted in the article from the data files and check
-that it appears, as printed, in the manuscript source.
+that it appears, as printed, in the manuscript source or in the
+Supplementary Materials placed next to it.
 
     python code/verify_numbers.py [path/to/P4_Systems.tex]
 
@@ -22,7 +23,9 @@ tex_path = next((p for p in cands if p.exists()), None)
 if tex_path is None:
     sys.exit("Manuscript source not found; pass its path as an argument.")
 tex = tex_path.read_text()
-flat = re.sub(r"\s+", " ", tex)
+sup_path = tex_path.with_name("Supplementary_Materials.tex")
+sup = sup_path.read_text() if sup_path.exists() else ""
+flat = re.sub(r"\s+", " ", tex + " " + sup)
 
 with tempfile.TemporaryDirectory() as td:
     env = dict(os.environ, P4_VALUES_OUT=str(Path(td) / "values.json"))

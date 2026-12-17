@@ -39,49 +39,88 @@ def pert_params(a, m, b):
     return al, be
 
 
-def draws(n=N_DRAWS, seed=SEED, rho=0.0, cv_d=CV_D):
+def draws(n=N_DRAWS, seed=SEED, rho=0.0, cv_d=CV_D, demand_dist="lognormal", value_dist="uniform",
+          theta_dist="pert", pert=None, value_range=None, cv_capex=CV_CAPEX, cv_opex=CV_OPEX):
     """Standardized draws shared by all alternatives (common random numbers).
-    Returns multipliers: demand (mean 1), theta, part value, capex, opex."""
+    Returns multipliers: demand (mean 1), theta, part value, capex, opex.
+
+    The optional arguments replace one distributional assumption at a time
+    (same standard normal draws, mapped through the inverse distribution):
+    demand_dist 'lognormal', 'gamma' or 'normal' (truncated at zero), all with
+    mean 1 and coefficient of variation cv_d; value_dist 'uniform' or
+    'triangular' (symmetric) on value_range; theta_dist 'pert' or 'uniform' on
+    the support of `pert`."""
     rng = np.random.default_rng(seed)
     z = rng.standard_normal((n, 5))
     zp = rho * z[:, 0] + math.sqrt(1 - rho ** 2) * z[:, 2]
-    s_d = math.sqrt(math.log(1 + cv_d ** 2))
-    dm = np.exp(s_d * z[:, 0] - s_d ** 2 / 2)
-    al, be = pert_params(*PERT)
-    theta = PERT[0] + (PERT[2] - PERT[0]) * stats.beta.ppf(stats.norm.cdf(z[:, 1]), al, be)
-    value = PV_LO + (PV_HI - PV_LO) * stats.norm.cdf(zp)
-    s_c = math.sqrt(math.log(1 + CV_CAPEX ** 2))
-    s_o = math.sqrt(math.log(1 + CV_OPEX ** 2))
+    if demand_dist == "lognormal":
+        s_d = math.sqrt(math.log(1 + cv_d ** 2))
+        dm = np.exp(s_d * z[:, 0] - s_d ** 2 / 2)
+    elif demand_dist == "gamma":
+        k = 1.0 / cv_d ** 2
+        dm = stats.gamma.ppf(stats.norm.cdf(z[:, 0]), k, scale=1.0 / k)
+    elif demand_dist == "normal":
+        dm = stats.truncnorm.ppf(stats.norm.cdf(z[:, 0]), -1.0 / cv_d, np.inf, loc=1.0, scale=cv_d)
+    else:
+        raise ValueError(demand_dist)
+    pt = PERT if pert is None else pert
+    u1 = stats.norm.cdf(z[:, 1])
+    if theta_dist == "pert":
+        al, be = pert_params(*pt)
+        theta = pt[0] + (pt[2] - pt[0]) * stats.beta.ppf(u1, al, be)
+    elif theta_dist == "uniform":
+        theta = pt[0] + (pt[2] - pt[0]) * u1
+    else:
+        raise ValueError(theta_dist)
+    lo, hi = (PV_LO, PV_HI) if value_range is None else value_range
+    up = stats.norm.cdf(zp)
+    if value_dist == "uniform":
+        value = lo + (hi - lo) * up
+    elif value_dist == "triangular":
+        value = stats.triang.ppf(up, 0.5, loc=lo, scale=hi - lo)
+    else:
+        raise ValueError(value_dist)
+    s_c = math.sqrt(math.log(1 + cv_capex ** 2))
+    s_o = math.sqrt(math.log(1 + cv_opex ** 2))
     cm = np.exp(s_c * z[:, 3] - s_c ** 2 / 2)
     om = np.exp(s_o * z[:, 4] - s_o ** 2 / 2)
     return dict(dm=dm, theta=theta, value=value, cm=cm, om=om)
 
 
-def npv_vec(alt, D, theta=1.0, value=E.PART_VALUE, cm=1.0, om=1.0, policy="redeploy", wage=E.WAGE):
+def npv_vec(alt, D, theta=1.0, value=E.PART_VALUE, cm=1.0, om=1.0, policy="redeploy", wage=E.WAGE,
+            margin=None, discount=None, manual_units=None, ramp_factor=None, capex_add=0.0, extra=0.0):
     """Vectorized NPV (k$) of a constant alternative against M1 for arrays of
-    draws. D may be (n,) (constant demand) or (n, T) (demand path)."""
+    draws. D may be (n,) (constant demand) or (n, T) (demand path). margin and
+    discount override the base contribution margin and discount rate;
+    manual_units (scalar or (n,)) overrides the manual-line output per shift.
+    For a cell, ramp_factor overrides the year-one ramp factor, capex_add (k$)
+    is added to the initial capital and extra (k$/yr, year-1 prices, escalated)
+    is an additional annual pre-tax benefit, as in p4_economics.flows."""
     D = np.atleast_1d(np.asarray(D, dtype=float))
     n = D.shape[0]
     T = E.HORIZON
     if D.ndim == 1:
         D = np.repeat(D[:, None], T, axis=1)
+    m = E.MARGIN if margin is None else margin
+    r = E.DISCOUNT if discount is None else discount
     theta = np.broadcast_to(np.asarray(theta, dtype=float), (n,))
     value = np.broadcast_to(np.asarray(value, dtype=float), (n,))
     cm = np.broadcast_to(np.asarray(cm, dtype=float), (n,))
     om = np.broadcast_to(np.asarray(om, dtype=float), (n,))
     tech, N, s = alt
-    cap0 = E.capacity(E.M1)
-    cap = (theta if tech == "cell" else 1.0) * E.units_shift(alt) * E.SHIFTS[s]
+    u0 = np.broadcast_to(np.asarray(E.MANUAL_UNITS if manual_units is None else manual_units, dtype=float), (n,))
+    cap0 = u0 * E.SHIFTS["single"]
+    cap = theta * E.units_shift(alt) * E.SHIFTS[s] if tech == "cell" else u0 * E.SHIFTS[s]
     cap = np.broadcast_to(cap, (n,))
     U = np.minimum(cap[:, None], D)
     if tech == "cell":
-        U[:, 0] = np.minimum(E.YEAR1_RAMP * cap, D[:, 0])
+        U[:, 0] = np.minimum((E.YEAR1_RAMP if ramp_factor is None else ramp_factor) * cap, D[:, 0])
     elif alt != E.M1:
         U[:, 0] = np.minimum(cap0 + E.YEAR1_RAMP * (cap - cap0), D[:, 0])
-    U0 = np.minimum(cap0, D)
+    U0 = np.minimum(cap0[:, None], D)
     esc = (1 + E.OPEX_ESC) ** np.arange(T)
     La, L0 = E.labor(alt, policy, wage), E.labor(E.M1, policy, wage)
-    pre = ((U - U0) * value[:, None] * E.MARGIN / 1000.0
+    pre = ((U - U0) * value[:, None] * m / 1000.0
            + E.WARRANTY * (E.DEFECT_MANUAL * U0 - E.defect_rate(alt) * U) / 1000.0
            - (La["cost"] - L0["cost"]) * esc + La["credit"] * esc)
     capex = np.zeros(n)
@@ -90,10 +129,11 @@ def npv_vec(alt, D, theta=1.0, value=E.PART_VALUE, cm=1.0, om=1.0, policy="redep
         pre[:, E.IT_YEAR - 1] -= E.IT_COST[N - 1] * cm
         for yr in E.replacement_years(s):
             pre[:, yr] -= E.ARM_COST[N - 1] * cm
-        capex = E.CAPEX[N - 1] * cm
+        capex = E.CAPEX[N - 1] * cm + capex_add
+        pre += extra * esc
     dep = capex / T
     F = pre - E.TAX_RATE * np.maximum(0.0, pre - dep[:, None])
-    disc = (1 + E.DISCOUNT) ** -np.arange(1, T + 1)
+    disc = (1 + r) ** -np.arange(1, T + 1)
     return F @ disc - capex + E.SALVAGE_FRAC * capex * disc[-1]
 
 
@@ -122,8 +162,8 @@ def run(alt, mode="loaded", dr=None, demand=None, **kw):
     return npv_vec(alt, dbar * dr["dm"], dr["theta"], dr["value"], dr["cm"], dr["om"], **kw)
 
 
-def all_alternatives(mode="loaded", rho=0.0, cv_d=CV_D, demand=None, policy="redeploy"):
-    dr = draws(rho=rho, cv_d=cv_d)
+def all_alternatives(mode="loaded", rho=0.0, cv_d=CV_D, demand=None, policy="redeploy", dr=None):
+    dr = draws(rho=rho, cv_d=cv_d) if dr is None else dr
     out = {}
     for alt in E.ALL_ALTS:
         if alt == E.M1:
@@ -195,8 +235,8 @@ def first_order(y, X, bins=50):
     return np.array(out)
 
 
-def attribution(alt=("cell", 2, "single"), mode="loaded", rho=0.0):
-    dr = draws(rho=rho)
+def attribution(alt=("cell", 2, "single"), mode="loaded", rho=0.0, dr=None):
+    dr = draws(rho=rho) if dr is None else dr
     y = run(alt, mode, dr)
     dbar = E.capacity(alt) if mode == "loaded" else E.REF_DEMAND
     X = np.column_stack([dbar * dr["dm"], dr["theta"], dr["value"], dr["cm"], dr["om"]])

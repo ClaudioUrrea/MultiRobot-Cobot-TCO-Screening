@@ -268,11 +268,14 @@ def npv_grid_2d(alt=N2, cell=np.arange(200, 701, 10), manual=np.arange(150, 551,
 
 
 # ------------------------------------------------------------- 4. demand map
-def demand_map(demands=None, policy="redeploy", wage=E.WAGE):
+def demand_map(demands=None, policy="redeploy", wage=E.WAGE, allowed=None, **kw):
+    """NPV-maximizing alternative by annual demand. `allowed` restricts the
+    alternatives (a predicate on the alternative); further keyword arguments
+    (margin, discount, value) are passed to the vectorized engine."""
     if demands is None:
         demands = np.arange(20_000, 600_001, 1_000)
-    alts = [a for a in E.ALL_ALTS if a != E.M1]
-    grid = {a: R.npv_vec(a, demands.astype(float), policy=policy, wage=wage) for a in alts}
+    alts = [a for a in E.ALL_ALTS if a != E.M1 and (allowed is None or allowed(a))]
+    grid = {a: R.npv_vec(a, demands.astype(float), policy=policy, wage=wage, **kw) for a in alts}
     M = np.vstack([np.zeros(len(demands))] + [grid[a] for a in alts])
     opts = [E.M1] + alts
     best = [opts[j] for j in M.argmax(0)]
@@ -398,7 +401,7 @@ def socio_technical():
         u = E.units_shift(a)
         per = E.OPS_MANUAL if a[0] == "manual" else E.OPS_CELL
         row = dict(alt=a, npv=0.0 if a == E.M1 else E.appraise(a)["npv"] / 1000,
-                   hires=L["hires"], redeployed=L["redeployed"], night=L["night"],
+                   hires=L["hires"], redeployed=L["redeployed"], night=L["night"], evening=L["evening"],
                    oph100=100 * per * E.HOURS / u)
         if a[0] == "manual":
             row.update(reba=ops["reba"]["manual"], inj=ops["injuries_projected"]["manual"],

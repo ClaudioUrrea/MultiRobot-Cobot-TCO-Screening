@@ -4,7 +4,8 @@
     python code/reproduce_all.py                          # results/ and figures/
     python code/reproduce_all.py path/to/P4_Systems.tex   # also verify the text
 
-Writes CSV and JSON files to results/, the twelve figures to figures/, and,
+Writes CSV and JSON files to results/, the ten figures (eight of the article
+and two of the Supplementary Materials) to figures/, and,
 when a manuscript source is given, runs verify_numbers.py against it."""
 import csv
 import json
@@ -20,6 +21,7 @@ sys.path.insert(0, str(HERE))
 import p4_economics as E  # noqa: E402
 import p4_risk as R  # noqa: E402
 import p4_systems as S  # noqa: E402
+import p4_robustness as RB  # noqa: E402
 
 RES = ROOT / "results"
 RES.mkdir(exist_ok=True)
@@ -138,9 +140,57 @@ m_, fr, a0, b0, res = S.breakeven_2d()
 write_csv("breakeven_2d_frontier_N2.csv", ["manual_units_per_shift", "cell_units_per_shift_at_npv0"],
           [[int(x), round(y, 3)] for x, y in zip(m_, fr)])
 (RES / "breakeven_2d_fit.json").write_text(json.dumps(dict(intercept=a0, slope=b0, max_residual=res), indent=1))
+# robustness and decision-rule analyses
+rows = []
+for D in (1e9, E.REF_DEMAND, 80000):
+    mm_, fr_ = RB.acceptance_frontier(D)
+    rows += [["not binding" if D > 1e8 else int(D), int(x), "" if np.isnan(y) else round(y, 3)] for x, y in zip(mm_, fr_)]
+write_csv("acceptance_frontier_by_demand_N2.csv", ["annual_demand", "manual_units_per_shift", "cell_units_per_shift_at_npv0"], rows)
+man2, cell2, idx2, opts2, npv2, best2 = RB.best_design_grid()
+write_csv("best_design_by_outputs_reference_demand.csv", ["manual_units_per_shift", "cell_units_per_shift", "best_alternative",
+                                                          "npv_best_kUSD", "npv_N2_1_kUSD"],
+          [[int(m), int(c), L(opts2[idx2[i, j]]), round(best2[i, j], 3), round(npv2[i, j], 3)]
+           for i, m in enumerate(man2) for j, c in enumerate(cell2)])
+write_csv("pilot_decision_rule_margins.csv", ["cv_pct", "shifts_per_system", "standard_error", "degrees_of_freedom", "one_sided_margin",
+                                              "distance_confirmed_with_80pct_probability"],
+          [[100 * cv, n, round(q["se"], 3), round(q["df"], 2), round(q["margin"], 3),
+            round(RB.pilot_power_distance(n, 0.80, cv, cv), 3)]
+           for cv in (0.10, 0.15, 0.25) for n in (10, 20, 40, 60) for q in [RB.pilot_test(n, n, cv, cv)]])
+dcs = RB.distribution_cases()
+plain = lambda t: t.replace("\\", "").replace("$", "").replace("--", "-")
+write_csv("distribution_variants_N2.csv",
+          ["case", "loaded_mean_MUSD", "loaded_p5_MUSD", "loaded_p_loss_pct", "ref_mean_MUSD", "ref_p5_MUSD", "ref_p_loss_pct",
+           "ref_p_loss_lo95_pct", "ref_p_loss_hi95_pct", "ref_p_best_pct", "r2"] + [f"lmg_{n}" for n in R.INPUT_NAMES]
+          + [f"s1_{n}" for n in R.INPUT_NAMES],
+          [[plain(c["label"]), round(c["loaded"]["mean"], 4), round(c["loaded"]["p5"], 4), round(c["loaded"]["p_neg"], 3),
+            round(c["ref"]["mean"], 4), round(c["ref"]["p5"], 4), round(c["ref"]["p_neg"], 3), round(c["ref"]["p_neg_lo"], 3),
+            round(c["ref"]["p_neg_hi"], 3), round(c["p_best"], 2), round(c["r2"], 4)] + [round(x, 4) for x in c["lmg"]]
+           + [round(x, 4) for x in c["s1"]] for c in dcs])
+rows = []
+for pol in ("redeploy", "release"):
+    for key, lst in RB.threshold_sensitivity(pol).items():
+        rows += [[pol, key, x, t["first"], t["n2"], t["dual"], t["triple"], L(t["ref"])] for x, t in lst]
+write_csv("threshold_sweeps.csv", ["labor_policy", "parameter", "value", "investment_threshold", "breakeven_N2_1",
+                                   "second_shift_threshold", "third_shift_threshold", "best_at_reference_demand"], rows)
+d0, el0 = RB.threshold_elasticities()
+(RES / "threshold_elasticities_N2.json").write_text(json.dumps(dict(closed_form_breakeven_demand=d0, elasticities=el0), indent=1))
+rows = []
+for key, c in RB.constrained_maps().items():
+    rows += [[key, int(a_), int(b_), L(k), round(v0, 3), round(v1, 3)] for a_, b_, k, v0, v1 in c["bands"]]
+write_csv("constrained_design_maps.csv", ["constraint", "demand_from", "demand_to", "best_alternative", "npv_from_kUSD", "npv_to_kUSD"], rows)
+hf, hfi = RB.human_factor_cases()
+hfr, hf_pbest, hf_net = RB.human_factor_risk()
+hf["net"] = hf_net
+write_csv("human_factor_cases_N2.csv", ["case", "npv_loaded_kUSD", "change_kUSD", "mean_npv_reference_MUSD", "p_loss_reference_pct",
+                                        "p_loss_lo", "p_loss_hi"],
+          [[k, round(v, 3), round(v - hf["base"], 3), round(hfr[k]["mean"], 4), round(hfr[k]["p_neg"], 3),
+            round(hfr[k]["p_neg_lo"], 3), round(hfr[k]["p_neg_hi"], 3)] for k, v in hf.items()])
 print("results written to", RES)
 
 subprocess.run([sys.executable, str(HERE / "p4_figures.py")], check=True)
 subprocess.run([sys.executable, str(HERE / "p4_values.py")], check=True)
 if len(sys.argv) > 1:
     subprocess.run([sys.executable, str(HERE / "verify_numbers.py"), sys.argv[1]], check=True)
+    subprocess.run([sys.executable, str(HERE / "verify_figures.py"), sys.argv[1]], check=True)
+else:
+    subprocess.run([sys.executable, str(HERE / "verify_figures.py"), str(HERE / "no_manuscript.tex")], check=True)
