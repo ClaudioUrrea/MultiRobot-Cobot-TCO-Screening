@@ -2,7 +2,7 @@
 """Regenerate every result of the article from the deposited data.
 
     python code/reproduce_all.py                          # results/ and figures/
-    python code/reproduce_all.py path/to/P4_Systems.tex   # also verify the text
+    python code/reproduce_all.py path/to/manuscript.tex   # also verify the text
 
 Writes CSV and JSON files to results/, the ten figures (eight of the article
 and two of the Supplementary Materials) to figures/, and,
@@ -30,7 +30,7 @@ L = E.label
 
 def write_csv(name, header, rows):
     with open(RES / name, "w", newline="") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(header)
         w.writerows(rows)
 
@@ -157,7 +157,7 @@ write_csv("pilot_decision_rule_margins.csv", ["cv_pct", "shifts_per_system", "st
             round(RB.pilot_power_distance(n, 0.80, cv, cv), 3)]
            for cv in (0.10, 0.15, 0.25) for n in (10, 20, 40, 60) for q in [RB.pilot_test(n, n, cv, cv)]])
 dcs = RB.distribution_cases()
-plain = lambda t: t.replace("\\", "").replace("$", "").replace("--", "-")
+plain = lambda t: t.replace("\\", "").replace("$", "").replace("--", "-").replace("~", " ")
 write_csv("distribution_variants_N2.csv",
           ["case", "loaded_mean_MUSD", "loaded_p5_MUSD", "loaded_p_loss_pct", "ref_mean_MUSD", "ref_p5_MUSD", "ref_p_loss_pct",
            "ref_p_loss_lo95_pct", "ref_p_loss_hi95_pct", "ref_p_best_pct", "r2"] + [f"lmg_{n}" for n in R.INPUT_NAMES]

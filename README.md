@@ -2,11 +2,11 @@
 
 Economic model, digital-twin inputs, published-case data, results and verification scripts for the article
 
-> Urrea, C. *Configuring Multi-Robot Collaborative Assembly Systems under Demand Uncertainty: A Simulation-Based Total Cost of Ownership and Risk Screening Framework*. *Systems* (MDPI), 2026 (under review).
+> Urrea, C. Configuring Multi-Robot Collaborative Assembly Systems Under Demand Uncertainty: A Simulation-Based Total Cost of Ownership and Risk Screening Framework. *Systems* **2027**, *15*, 25. https://doi.org/10.3390/systems0004747604
 
 Author: Claudio Urrea ([ORCID 0000-0001-7197-8928](https://orcid.org/0000-0001-7197-8928)), Department of Electrical Engineering, Faculty of Engineering, University of Santiago of Chile.
 
-Archived release (version 2.1.0): Figshare, DOI [10.6084/m9.figshare.35025634](https://doi.org/10.6084/m9.figshare.35025634).
+Archived release (version 2.1.1): Figshare, DOI [10.6084/m9.figshare.35025634](https://doi.org/10.6084/m9.figshare.35025634).
 Development repository: <https://github.com/ClaudioUrrea/MultiRobot-Cobot-TCO-Screening>.
 
 ## What the deposit contains
@@ -33,6 +33,7 @@ code/
                        distributional variants, threshold sweeps and elasticities, constrained design maps,
                        priced human factors
   p4_values.py         every number quoted in the article and the rows of the generated tables (results/values.json)
+  tex_source.py        removes comments and publisher markup from a manuscript source before it is checked
   p4_figures.py        Figures 1-8 of the article and Figures S1-S2 of the Supplementary Materials
   figure_style.py      common figure style (TeX Gyre Pagella, U+2212 minus sign, TrueType embedding)
   reproduce_all.py     writes results/ and figures/; optionally verifies a manuscript source
@@ -54,9 +55,11 @@ Python 3.10 or later. The published results were computed with Python 3.13.18, N
 ```bash
 pip install -r requirements.txt
 python code/reproduce_all.py                          # results/ and figures/ (several minutes)
-python code/reproduce_all.py path/to/P4_Systems.tex   # also checks every number in the text
+python code/reproduce_all.py path/to/manuscript.tex   # also checks every number in the text
 python code/p4_systems.py                             # prints the twelve verification checks
 ```
+
+Place `Supplementary_Materials.tex` next to the manuscript source, because part of the tables is printed there. Comments and publisher markup in the source are ignored.
 
 The Monte Carlo analysis uses fixed seeds (42; 2026 for the convergence check), so all outputs are identical between runs; the figure files are written without a creation timestamp, so the checksums of `SHA256SUMS.txt` also hold after regeneration with the tested library versions listed in `requirements.txt`. The figure style converts the OpenType TeX Gyre Pagella fonts shipped with TeX Live to TrueType on first use; if they are not installed, set `OTF_DIRS` in `code/figure_style.py` to their location.
 
@@ -83,9 +86,16 @@ The Monte Carlo analysis uses fixed seeds (42; 2026 for the convergence check), 
 | Equation (10), Table S8 (pilot decision rule) | `results/pilot_decision_rule_margins.csv` |
 | All numbers quoted in the text | `results/values.json` |
 
-## Version
+## Versions
 
-Release 2.1.0 (17 December 2026).
+**2.1.1 (26 December 2026).** Matches the published article. The inputs, the model and every numerical result are those of version 2.1.0, the version cited in the article.
+
+- Currency is written as "USD" in the figures, the generated table rows and the pilot protocol, as in the published article.
+- The verification scripts read the publisher's LaTeX source (`code/tex_source.py`), and the generated rows follow the published tables.
+- Text files use LF line endings (`.gitattributes`), so `SHA256SUMS.txt` holds in the archive, in a clone and after regeneration.
+- The citation of the article is complete.
+
+**2.1.0 (17 December 2026).** Release cited in the article, kept as tag `v2.1.0` and as version 6 of the Figshare item (https://doi.org/10.6084/m9.figshare.35025634.v6).
 
 ## Licenses
 
@@ -96,4 +106,6 @@ Data, results and figures (`data/`, `results/`, `figures/`): Creative Commons At
 
 Cite the article and the archived release (see `CITATION.cff`):
 
-Urrea, C. MultiRobot-Cobot-TCO-Screening: Economic Model, Digital-Twin Inputs and Verification Scripts, Version 2.1.0. Figshare, 2026. https://doi.org/10.6084/m9.figshare.35025634
+Urrea, C. Configuring Multi-Robot Collaborative Assembly Systems Under Demand Uncertainty: A Simulation-Based Total Cost of Ownership and Risk Screening Framework. *Systems* **2027**, *15*, 25. https://doi.org/10.3390/systems0004747604
+
+Urrea, C. MultiRobot-Cobot-TCO-Screening: Economic Model, Digital-Twin Inputs and Verification Scripts, Version 2.1.1. Figshare, 2026. https://doi.org/10.6084/m9.figshare.35025634

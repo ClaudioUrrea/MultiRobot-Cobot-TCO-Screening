@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Check every DOI of the reference list against Crossref: the DOI resolves,
 and title, year, volume and first page or article number agree with the entry."""
-import difflib, json, re, sys, time, urllib.request
+import difflib, json, re, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
+from tex_source import clean as clean_source
+
 here = Path(__file__).resolve().parent
-cands = [Path(a) for a in sys.argv[1:]] + [here / "P4_Systems.tex", here.parent / "P4_Systems.tex"]
-tex = next(p for p in cands if p.exists()).read_text()
+cands = [Path(a) for a in sys.argv[1:]] + [here / "manuscript.tex", here.parent / "manuscript.tex"]
+tex = next(p for p in cands if p.exists()).read_text(encoding="utf-8")
 bib = tex[tex.find("\\begin{thebibliography}"):]
 items = re.findall(r"\\bibitem\{([^}]+)\}\s*(.*?)(?=\\bibitem|\\end\{thebibliography\})", bib, re.S)
 
@@ -16,16 +18,31 @@ def clean(s):
     return re.sub(r"[^a-z0-9 ]", "", re.sub(r"[{}\\~'^`\"]", "", s).lower())
 
 
+def crossref(doi, tries=5):
+    """Crossref record of a DOI; waits and retries when the service limits the rate."""
+    for k in range(tries):
+        try:
+            return json.load(urllib.request.urlopen(f"https://api.crossref.org/works/{doi}", timeout=30))["message"]
+        except urllib.error.HTTPError as ex:
+            if ex.code != 429 or k == tries - 1:
+                raise
+            time.sleep(5 * (k + 1))
+
+
 bad = 0
 for n, (key, entry) in enumerate(items, 1):
-    e = " ".join(entry.split())
-    m = re.search(r"doi\.org/(\S+?)\.?$", e)
+    entry = clean_source(entry)
+    e = entry
+    m = re.search(r"doi\.org/([^\s}]+?)\}?\.?(?:\s|\)|$)", e)
     if not m:
         print(f"[{n}] {key}: no DOI (standard or book) - checked manually")
         continue
     doi = m.group(1).replace("\\_", "_")
+    if doi.startswith("10.6084/"):
+        print(f"[{n}] {key}: DataCite DOI (Figshare), not in Crossref - checked manually")
+        continue
     try:
-        msg = json.load(urllib.request.urlopen(f"https://api.crossref.org/works/{doi}", timeout=30))["message"]
+        msg = crossref(doi)
     except Exception as ex:
         print(f"[{n}] {key}: DOI FAILED {doi} ({ex})"); bad += 1; continue
     title = (msg.get("title") or [""])[0]

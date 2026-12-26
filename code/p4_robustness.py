@@ -154,8 +154,8 @@ CASES = [
     ("Demand CV 25\\%", dict(cv_d=0.25)),
     ("Demand gamma instead of lognormal", dict(demand_dist="gamma")),
     ("Demand normal, truncated at zero", dict(demand_dist="normal")),
-    ("Part value triangular on [\\$12, \\$18]", dict(value_dist="triangular")),
-    ("Part value uniform on [\\$10.5, \\$19.5]", dict(value_range=(10.5, 19.5))),
+    ("Part value triangular on [USD~12, USD~18]", dict(value_dist="triangular")),
+    ("Part value uniform on [USD~10.5, USD~19.5]", dict(value_range=(10.5, 19.5))),
     ("Capacity realization uniform on $[0.75, 1.00]$", dict(theta_dist="uniform")),
     ("Capacity realization PERT on $[0.60, 1.00]$, mode 0.85", dict(pert=(0.60, 0.85, 1.00))),
     ("Cost dispersion doubled (CV 30\\% and 20\\%)", dict(cv_capex=0.30, cv_opex=0.20)),
@@ -199,7 +199,7 @@ def _thresholds(**kw):
 
 SWEEPS = {
     "margin": ("Contribution margin (\\%)", [0.16, 0.18, 0.20, 0.22, 0.24, 0.26, 0.28, 0.30], 100.0),
-    "wage": ("Loaded wage (\\$/h)", [20.0, 24.0, 28.0, 32.0, 36.0, 40.0, 45.0], 1.0),
+    "wage": ("Loaded wage (USD/h)", [20.0, 24.0, 28.0, 32.0, 36.0, 40.0, 45.0], 1.0),
     "discount": ("Discount rate (\\%)", [0.06, 0.08, 0.10, 0.12, 0.14], 100.0),
 }
 

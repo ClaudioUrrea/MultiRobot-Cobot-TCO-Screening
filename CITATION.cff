@@ -10,8 +10,8 @@ authors:
 doi: 10.6084/m9.figshare.35025634
 repository-code: "https://github.com/ClaudioUrrea/MultiRobot-Cobot-TCO-Screening"
 license: MIT
-version: 2.1.0
-date-released: 2026-12-17
+version: 2.1.1
+date-released: 2026-12-26
 keywords:
   - collaborative robots
   - socio-technical systems
@@ -27,7 +27,11 @@ preferred-citation:
     - family-names: Urrea
       given-names: Claudio
       orcid: "https://orcid.org/0000-0001-7197-8928"
-  title: "Configuring Multi-Robot Collaborative Assembly Systems under Demand Uncertainty: A Simulation-Based Total Cost of Ownership and Risk Screening Framework"
+  title: "Configuring Multi-Robot Collaborative Assembly Systems Under Demand Uncertainty: A Simulation-Based Total Cost of Ownership and Risk Screening Framework"
   journal: "Systems"
-  year: 2026
-  notes: "Under review"
+  year: 2027
+  volume: 15
+  issue: 1
+  start: "25"
+  doi: 10.3390/systems0004747604
+  url: "https://www.mdpi.com/2079-8954/15/1/25"

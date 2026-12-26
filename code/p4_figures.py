@@ -92,7 +92,7 @@ def fig_costs():
         bot += v
     for i, t in enumerate(bot):
         a.text(i, t + 8, f"{t:.0f}", ha="center", fontsize=7)
-    a.set_xticks(x, CFG); a.set_ylabel("Capital expenditure (k\\$)"); a.set_ylim(0, 760)
+    a.set_xticks(x, CFG); a.set_ylabel("Capital expenditure (k USD)"); a.set_ylim(0, 760)
     a.legend(ncol=2, fontsize=6, loc="upper left", handlelength=1.0, columnspacing=0.8)
     panel(a, "(a)")
     og = {"Maintenance": ["Preventive maintenance", "Spare parts", "Calibration"], "Energy": ["Electricity", "HVAC"],
@@ -111,7 +111,7 @@ def fig_costs():
         for i, t in enumerate(v):
             b.text(i + 0.12, t, f"{t:.0f}", ha="left", va="center", fontsize=5.6)
     b.set_xticks(x, CFG)
-    b.set_ylabel("First-year operating cost (k\\$/yr)"); b.set_ylim(0, 480)
+    b.set_ylabel("First-year operating cost (k USD/yr)"); b.set_ylim(0, 480)
     b.legend(fontsize=5.8, loc="upper left", handlelength=1.0)
     panel(b, "(b)")
     fig.tight_layout(w_pad=2.0)
@@ -130,10 +130,10 @@ def fig_appraisal():
         b.bar(x + (j - 1) * w, c, w, color=SHIFT_COL[s], label=SHIFT_LAB[s])
     a.axhline(0, color="black", lw=0.5)
     lab = ["Manual"] + CFG
-    a.set_xticks(x, lab, fontsize=6.5); a.set_ylabel("NPV against M1, fully loaded (M\\$)")
+    a.set_xticks(x, lab, fontsize=6.5); a.set_ylabel("NPV against M1, fully loaded (USD M)")
     a.legend(loc="upper left")
     panel(a, "(a)")
-    b.set_xticks(x, lab, fontsize=6.5); b.set_ylabel("Levelized assembly cost (\\$/unit)"); b.set_ylim(0, 3.8)
+    b.set_xticks(x, lab, fontsize=6.5); b.set_ylabel("Levelized assembly cost (USD/unit)"); b.set_ylim(0, 3.8)
     panel(b, "(b)")
     fig.tight_layout(w_pad=2.0)
     save(fig, "Fig2_Appraisal_Alternatives")
@@ -150,7 +150,7 @@ def fig_cumulative():
         ax.plot([pb], [0], marker="o", ms=4, color=C[i], zorder=5)
     ax.axhline(0, color="black", lw=0.7)
     ax.set_xlabel("Months from start of production")
-    ax.set_ylabel("Cumulative after-tax cash flow (k\\$)")
+    ax.set_ylabel("Cumulative after-tax cash flow (k USD)")
     ax.set_xlim(0, 48); ax.legend(loc="upper left", fontsize=6.5)
     fig.tight_layout()
     save(fig, "FigS2_Cumulative_Cash_Flow")
@@ -168,7 +168,7 @@ def fig_tornado():
         ax.text(max(lo, hi) + 0.015, i, f"{max(lo, hi):.2f}", ha="left", va="center", fontsize=6.5)
     ax.axvline(base, color="black", lw=0.8)
     ax.set_yticks(range(len(names)), names)
-    ax.set_xlabel("NPV for $N = 2$ on one shift (M\\$)"); ax.set_xlim(0.0, 1.25)
+    ax.set_xlabel("NPV for $N = 2$ on one shift (USD M)"); ax.set_xlim(0.0, 1.25)
     ax.legend(loc="lower right")
     fig.tight_layout()
     save(fig, "Fig3_Sensitivity_Tornado")
@@ -187,7 +187,7 @@ def fig_montecarlo():
     for q, lab, ls in ((sL["p5"], "5th", ":"), (sL["p50"], "Median", "--"), (sL["p95"], "95th", ":")):
         a.axvline(q, color="black", lw=0.8, ls=ls)
     a.axvline(0, color=C[3], lw=1.0)
-    a.set_xlabel("NPV (M\\$)"); a.set_ylabel("Number of draws"); a.legend(loc="upper left", fontsize=6)
+    a.set_xlabel("NPV (USD M)"); a.set_ylabel("Number of draws"); a.legend(loc="upper left", fontsize=6)
     panel(a, "(a)")
     for v, col, lab in ((vL, C[0], "Fully loaded"), (vR, C[1], "Demand 100,000")):
         xs = np.sort(v); ys = np.arange(1, len(xs) + 1) / len(xs)
@@ -197,7 +197,7 @@ def fig_montecarlo():
     b.text(0.02, 0.62, f"P(NPV < 0):\n{sL['p_neg']:.2f}% [{sL['p_neg_lo']:.2f}, {sL['p_neg_hi']:.2f}]\n"
                        f"{sR['p_neg']:.2f}% [{sR['p_neg_lo']:.2f}, {sR['p_neg_hi']:.2f}]", fontsize=6.2,
            transform=b.transAxes)
-    b.set_xlabel("NPV (M\\$)"); b.set_ylabel("Cumulative probability"); b.set_ylim(0, 1.02)
+    b.set_xlabel("NPV (USD M)"); b.set_ylabel("Cumulative probability"); b.set_ylim(0, 1.02)
     b.legend(loc="lower right", fontsize=6)
     panel(b, "(b)")
     fig.tight_layout(w_pad=2.0)
@@ -218,8 +218,8 @@ def fig_risk_designs():
             ax.plot([j, j], [s["p5"], s["p95"]], color=col, lw=1.2)
             ax.plot(j, s["mean"], marker="o", ms=3.5, color=col)
         ax.axhline(0, color="black", lw=0.5)
-    a.set_ylabel("NPV, fully loaded (M\\$)")
-    b.set_ylabel("NPV at demand 100,000 (M\\$)")
+    a.set_ylabel("NPV, fully loaded\n(USD M)")
+    b.set_ylabel("NPV at demand\n100,000 (USD M)")
     for j, alt in enumerate(alts):
         p = po.get(alt, 0)
         if p >= 0.5:
@@ -249,7 +249,7 @@ def fig_demand():
     a.plot([ref / 1000], [E.appraise(("cell", 2, "single"), ref)["npv"] / 1000], "o", ms=4, mfc="white", mec="black", zorder=4)
     a.annotate("Reference demand\n($N = 2$, 1 shift)", (ref / 1000, E.appraise(("cell", 2, "single"), ref)["npv"] / 1000),
                xytext=(160, -0.8), fontsize=6.3, arrowprops=dict(arrowstyle="-", lw=0.5))
-    a.set_xlabel("Annual demand (thousand units)"); a.set_ylabel("NPV against M1 (M\\$)")
+    a.set_xlabel("Annual demand (thousand units)"); a.set_ylabel("NPV against M1 (USD M)")
     a.set_xlim(20, 600); a.set_ylim(-1.2, 6.0)
     hs = [Line2D([], [], color=C[n], lw=1.8, label=f"$N = {n + 1}$") for n in range(5)]
     hs += [Line2D([], [], color="black", lw=0.9, ls=sty[s], label=SHIFT_LAB[s]) for s in E.SCHEDS]
@@ -257,8 +257,8 @@ def fig_demand():
     panel(a, "(a)")
     shade = {"single": "#ffffff", "dual": "#eeeeee", "triple": "#d9d9d9"}
     for pol, w, col, ls, lab in (("redeploy", E.WAGE, C[0], "-", "Redeploy (base)"),
-                                 ("release", E.WAGE, C[1], "--", "Release, \\$28/h"),
-                                 ("release", E.WAGE_HIGH, C[2], ":", "Release, \\$45/h")):
+                                 ("release", E.WAGE, C[1], "--", "Release, USD 28/h"),
+                                 ("release", E.WAGE_HIGH, C[2], ":", "Release, USD 45/h")):
         dd, _, bb, _, bnd, _ = S.demand_map(policy=pol, wage=w)
         nb = np.array([0 if k[0] == "manual" else k[1] for k in bb])
         if pol == "redeploy":
@@ -268,7 +268,7 @@ def fig_demand():
         b.step(dd / 1000, nb + {"-": 0, "--": 0.06, ":": -0.06}[ls], where="post", color=col, lw=1.2, ls=ls, zorder=2, label=lab)
     b.set_yticks(range(6), ["None", "1", "2", "3", "4", "5"])
     b.set_xlabel("Annual demand (thousand units)"); b.set_ylabel("NPV-maximizing number of robots")
-    b.set_xlim(20, 600); b.set_ylim(-0.4, 6.2)
+    b.set_xlim(20, 600); b.set_ylim(-0.4, 6.9)
     b.legend(loc="upper left", fontsize=5.8)
     panel(b, "(b)")
     fig.tight_layout(w_pad=1.2)
@@ -299,7 +299,7 @@ def fig_paths():
         b.bar(x + (j - (len(pols) - 1) / 2) * w, v, w, color=C[j], label=p.replace("$", ""))
     b.axhline(0, color="black", lw=0.5)
     b.set_xticks(x, ["Constant", "Moderate\ngrowth", "Ramp\n30k-80k", "Decline", "Fluctuating"], fontsize=6.2)
-    b.set_ylabel("NPV against M1 (M\\$)")
+    b.set_ylabel("NPV against M1 (USD M)")
     b.legend(fontsize=5.4, loc="upper center", bbox_to_anchor=(0.5, -0.28), ncol=2, handlelength=1.0)
     panel(b, "(b)")
     fig.tight_layout(w_pad=1.5)
@@ -316,7 +316,7 @@ def fig_breakeven2d():
     # (a) NPV surface, frontier, pilot band, demand cut-offs
     cs = ax.contourf(man, cell, G.T / 1000, levels=[-3, -1, -0.5, 0, 0.25, 0.5, 0.75, 1.0, 1.5], cmap="RdYlBu", alpha=0.75)
     ax.contour(man, cell, G.T / 1000, levels=[0], colors="black", linewidths=1.2)
-    cb = fig.colorbar(cs, ax=ax, pad=0.02, fraction=0.05); cb.set_label("NPV, $N = 2$, 1 shift (M\\$)")
+    cb = fig.colorbar(cs, ax=ax, pad=0.02, fraction=0.05); cb.set_label("NPV, $N = 2$, 1 shift (USD M)")
     cb.ax.tick_params(labelsize=6.5)
     mm = np.arange(150, 551, 5.0)
     up, lo = [], []

@@ -1,6 +1,6 @@
 # Pilot protocol for a two-robot cell
 
-This protocol tests the investment case of the article (Section 5.5) on a physical two-robot collaborative cell operated on one shift. It states what to measure, how many shifts to record, the decision rule and how the measurements enter the model of this repository.
+This protocol tests the investment case of the article (*Systems* 2027, 15, 25; Section 5.5) on a physical two-robot collaborative cell operated on one shift. It states what to measure, how many shifts to record, the decision rule and how the measurements enter the model of this repository.
 
 ## 1. Setup
 
@@ -18,8 +18,8 @@ This protocol tests the investment case of the article (Section 5.5) on a physic
 | Defects, cell and manual line | % of units | `defect_rate_cobot_nominal`, `defect_rate_manual` in `data/parameters.json` |
 | Uptime of the cell | % of scheduled time | Context for the cell output |
 | Technician and supervision time | h/shift | `Technician time`, `Supervision time` in `data/opex_items_single_shift_kUSD_per_year.csv` |
-| Other operating-cost items | k$/yr | Matching rows of `data/opex_items_single_shift_kUSD_per_year.csv` |
-| Installed capital | k$ | Matching rows of `data/capex_items_kUSD.csv` |
+| Other operating-cost items | k USD/yr | Matching rows of `data/opex_items_single_shift_kUSD_per_year.csv` |
+| Installed capital | k USD | Matching rows of `data/capex_items_kUSD.csv` |
 
 ## 3. Decision rule
 
@@ -42,7 +42,7 @@ Single-variable thresholds are not used as a joint criterion. When demand is bin
 
 ## 4. Sample size and choice of design
 
-With a shift-to-shift coefficient of variation of 15% in both outputs, 20 shifts per system estimate each mean to within ±7.0% (95% confidence) and give a one-sided margin of 33 units per shift near the simulated outputs, which lie 219 units above the frontier. A pilot of that length confirms the investment case with a probability of 80% when the true pair lies 50 units per shift above the frontier; the same power at 25 units takes 77 shifts per system (`pilot_power_distance` and `pilot_shifts_for_power` in `code/p4_robustness.py`; `results/pilot_decision_rule_margins.csv`). A true pair within the margin of the frontier has an NPV between −$0.11M and $0.10M, so an inconclusive pilot indicates a marginal investment.
+With a shift-to-shift coefficient of variation of 15% in both outputs, 20 shifts per system estimate each mean to within ±7.0% (95% confidence) and give a one-sided margin of 33 units per shift near the simulated outputs, which lie 219 units above the frontier. A pilot of that length confirms the investment case with a probability of 80% when the true pair lies 50 units per shift above the frontier; the same power at 25 units takes 77 shifts per system (`pilot_power_distance` and `pilot_shifts_for_power` in `code/p4_robustness.py`; `results/pilot_decision_rule_margins.csv`). A true pair within the margin of the frontier has an NPV between −USD 0.11 M and USD 0.10 M, so an inconclusive pilot indicates a marginal investment.
 
 The measured cell output also indicates the design to install at the committed demand. At 100,000 units per year and the simulated manual output, two robots on one shift are the NPV-maximizing design when the cell produces at least 483 units per shift; between 335 and 483 units, a neighboring design has a higher NPV (Figure 8b; `results/best_design_by_outputs_reference_demand.csv`).
 

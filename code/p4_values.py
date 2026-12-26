@@ -40,8 +40,8 @@ def mneg(x, fmt=f2):
 
 
 def usd(x, fmt=f2):
-    """Dollar amount in $M with the sign before the currency symbol (LaTeX)."""
-    return ("$-$" if x < 0 else "") + "\\$" + fmt(abs(x))
+    """Amount in USD M with the sign before the currency code (LaTeX)."""
+    return ("$-$" if x < 0 else "") + "USD " + fmt(abs(x))
 
 
 def alt_tex(a):
@@ -60,7 +60,7 @@ V.update(ref_demand=th(E.REF_DEMAND), h1=f0(E.SHIFTS["single"]), h2=f0(E.SHIFTS[
          op_year_h=th(E.HOURS * E.SHIFTS["single"]),
          theta_mean=f"{(R.PERT[0] + 4 * R.PERT[1] + R.PERT[2]) / 6:.3f}",
          life_h=th(E.ROBOT_LIFE_H), arm_year3=str(E.replacement_years("triple")[0] + 1),
-         hours_dual=th(E.SHIFTS["dual"] * E.HOURS), hours_triple=th(E.SHIFTS["triple"] * E.HOURS),
+         hours_triple=th(E.SHIFTS["triple"] * E.HOURS),
          years_life_dual=f1(E.ROBOT_LIFE_H / (E.SHIFTS["dual"] * E.HOURS)),
          years_life_triple=f1(E.ROBOT_LIFE_H / (E.SHIFTS["triple"] * E.HOURS)),
          it_n2=f0(E.IT_COST[1]), it_min=f0(E.IT_COST[0]), it_max=f0(E.IT_COST[4]),
@@ -94,9 +94,7 @@ for lab, key, fm in labels:
         else:
             v = st[a][key]
             vals.append(fm(v) if key != "credit" else (f"$+${fm(v)}" if v > 0 else "0.0"))
-    pre = "\\textbf{" if key == "result" else ""
-    post = "}" if key == "result" else ""
-    rows.append(f"{pre}{lab}{post} & " + " & ".join(f"{pre}{x}{post}" for x in vals) + " \\\\")
+    rows.append(f"{lab} & " + " & ".join(vals) + " \\\\")
 ROWS["STATEMENTROWS"] = "\n".join(rows)
 
 # ------------------------------------------------------------- appraisal table
@@ -105,15 +103,15 @@ rows = []
 fl = {}
 for a in E.ALL_ALTS:
     if a == E.M1:
-        rows.append(f"M1 (manual, 1 shift) & {int(E.capacity(a))} & {{--}} & {{--}} & {E.levelized_cost(a):.2f} & {{Reference}} & {{--}} & {{--}} & {{--}} & {{--}} \\\\")
+        rows.append(f"M1 (manual, 1 shift) & {int(E.capacity(a)):,} & {{--}} & {{--}} & {E.levelized_cost(a):.2f} & {{Reference}} & {{--}} & {{--}} & {{--}} & {{--}} \\\\")
         continue
     ap = E.appraise(a)
     fl[a] = ap
     md = min_dem.get(a)
     if a[0] == "manual":
-        rows.append(f"{alt_tex(a)} & {int(E.capacity(a))} & {{--}} & {{--}} & {E.levelized_cost(a):.2f} & {mneg(ap['npv'] / 1000)} & {{--}} & {{--}} & {{--}} & {{None}} \\\\")
+        rows.append(f"{alt_tex(a)} & {int(E.capacity(a)):,} & {{--}} & {{--}} & {E.levelized_cost(a):.2f} & {mneg(ap['npv'] / 1000)} & {{--}} & {{--}} & {{--}} & {{None}} \\\\")
     else:
-        rows.append(f"{alt_tex(a)} & {int(E.capacity(a))} & {ap['capex']:.0f} & {E.tco(a):.0f} & {E.levelized_cost(a):.2f} & "
+        rows.append(f"{alt_tex(a)} & {int(E.capacity(a)):,} & {ap['capex']:.0f} & {E.tco(a):.0f} & {E.levelized_cost(a):.2f} & "
                     f"{ap['npv'] / 1000:.2f} & {ap['irr']:.0f} & {ap['payback']:.1f} & {ap['pi']:.2f} & {md / 1000:.0f} \\\\")
     if a in (("manual", 0, "triple"), ("cell", 1, "triple"), ("cell", 2, "triple"), ("cell", 3, "triple"), ("cell", 4, "triple")):
         rows.append("\\addlinespace")
@@ -258,8 +256,8 @@ ROWS["SCENROWS"] = "\n".join([
     f"Growth (demand $+$25\\%, price $+$10\\%, costs $-$5\\%) & {sc['Growth']['npv']:.2f} & {sc['Growth']['irr']:.0f} & {sc['Growth']['pb']:.1f} \\\\",
     "\\addlinespace",
     f"Disrupted operating rate (547 units/shift, 0.8\\% defects) & {sc['Disrupted operating rate']['npv']:.2f} & {sc['Disrupted operating rate']['irr']:.0f} & {sc['Disrupted operating rate']['pb']:.1f} \\\\",
-    f"Surplus incumbent released, \\${E.WAGE:.0f}/h & {sc['Release at 28']['npv']:.2f} & {sc['Release at 28']['irr']:.0f} & {sc['Release at 28']['pb']:.1f} \\\\",
-    f"Surplus incumbent released, \\${E.WAGE_HIGH:.0f}/h & {sc['Release at 45']['npv']:.2f} & {sc['Release at 45']['irr']:.0f} & {sc['Release at 45']['pb']:.1f} \\\\"])
+    f"Surplus incumbent released, USD {E.WAGE:.0f}/h & {sc['Release at 28']['npv']:.2f} & {sc['Release at 28']['irr']:.0f} & {sc['Release at 28']['pb']:.1f} \\\\",
+    f"Surplus incumbent released, USD {E.WAGE_HIGH:.0f}/h & {sc['Release at 45']['npv']:.2f} & {sc['Release at 45']['irr']:.0f} & {sc['Release at 45']['pb']:.1f} \\\\"])
 stz = S.stress_tests()
 keys = list(next(iter(stz.values())).keys())
 rows = []
@@ -339,7 +337,7 @@ rows = []
 for r in S.socio_technical():
     a = r["alt"]
     lab = "M1 (status quo)" if a == E.M1 else alt_tex(a)
-    rows.append(f"{lab} & {r['npv']:.2f} & {r['hires']} & {r['redeployed']} & {r['evening']} / {r['night']} & {r['oph100']:.2f} & "
+    rows.append(f"{lab} & {mneg(r['npv'])} & {r['hires']} & {r['redeployed']} & {r['evening']} / {r['night']} & {r['oph100']:.2f} & "
                 f"{r['reba']} & {r['inj']} & {r['turn']} & {r['sync']} \\\\")
 ROWS["SOCIOROWS"] = "\n".join(rows).replace("& n.s. ", "& {n.s.} ").replace("& -- ", "& {--} ")
 
@@ -401,17 +399,17 @@ V.update(case_pi=", ".join(f"{c['pi']:.2f}" for c in cases[:-1]) + f" and {cases
 sv, ex = S.switching_values()
 fmt = {"Cell output": ("Cell output (digital twin)", "{:.0f} units/shift", "{:.0f} units/shift"),
        "Manual-line output": ("Manual-line output (digital twin)", "{:.0f} units/shift", "{:.0f} units/shift"),
-       "Unit contribution": ("Unit contribution (value $\\times$ margin)", "\\${:.2f}", "\\${:.2f}"),
-       "Operating cost": ("Operating cost", "\\${:.1f}k/yr", "\\${:.0f}k/yr"),
-       "Capital expenditure": ("Capital expenditure", "\\${:.0f}k", "\\${:.0f}k"),
+       "Unit contribution": ("Unit contribution (value $\\times$ margin)", "USD {:.2f}", "USD {:.2f}"),
+       "Operating cost": ("Operating cost", "USD {:.1f} k/yr", "USD {:.0f} k/yr"),
+       "Capital expenditure": ("Capital expenditure", "USD {:.0f} k", "USD {:.0f} k"),
        "Discount rate": ("Discount rate", "{:.0f}\\%", "{:.1f}\\%")}
 rows = []
 for k, (lab, fb, fs) in fmt.items():
     val, base_, ch = sv[k]
     sign = "$+$" if ch > 0 else "$-$"
     rows.append(f"{lab} & {fb.format(base_)} & {fs.format(val)} & {sign}{abs(100 * ch):.0f}\\% \\\\")
-rows.append(f"Warranty cost per defect & \\$30 & None (NPV \\${ex['no_warranty'] / 1000:.2f}M at zero) & {{--}} \\\\")
-rows.append(f"Redeployment value & \\${E.REDEPLOY_VALUE:.1f}/h & None (NPV \\${ex['no_redeploy'] / 1000:.2f}M at zero) & {{--}} \\\\")
+rows.append(f"Warranty cost per defect & USD 30 & None (NPV USD {ex['no_warranty'] / 1000:.2f} M at zero) & {{--}} \\\\")
+rows.append(f"Redeployment value & USD {E.REDEPLOY_VALUE:.1f}/h & None (NPV USD {ex['no_redeploy'] / 1000:.2f} M at zero) & {{--}} \\\\")
 ROWS["SWITCHROWS"] = "\n".join(rows)
 V.update(sw_cell=f0(sv["Cell output"][0]), sw_cell_pct=f0(-100 * sv["Cell output"][2]),
          sw_man=f0(sv["Manual-line output"][0]), sw_man_pct=f0(100 * sv["Manual-line output"][2]),
@@ -545,7 +543,7 @@ def trow(lab, t):
 
 sel = [("Base case", base_t)]
 pick = {"margin": (0.16, 0.30), "wage": (20.0, 45.0), "discount": (0.06, 0.14)}
-fmtx = {"margin": lambda x: f"Contribution margin {100 * x:.0f}\\%", "wage": lambda x: f"Loaded wage \\${x:.0f}/h",
+fmtx = {"margin": lambda x: f"Contribution margin {100 * x:.0f}\\%", "wage": lambda x: f"Loaded wage USD {x:.0f}/h",
         "discount": lambda x: f"Discount rate {100 * x:.0f}\\%"}
 dev = 0.0
 dev_map = 0.0
@@ -638,16 +636,16 @@ _hfrow = lambda label, k, det: (f"{label} & {det / 1000:.2f} & " + ("{--}" if k 
                                 + f" & {hfr[k]['mean']:.2f} & {_pl(hfr[k])} \\\\")
 ROWS["HFROWS"] = "\n".join([
     _hfrow("Base case", "base", hf["base"]),
-    "\\addlinespace\\multicolumn{5}{@{}l}{\\textit{Benefits not credited in the base case}} \\\\",
+    "\\addlinespace\\multicolumn{5}{l}{\\textit{Benefits not credited in the base case}} \\\\",
     _hfrow(f"\\quad Lower turnover of line operators, at {100 * X.TURNOVER_COST_SHARE:.0f}\\% of annual pay per separation", "turnover", hf["turnover"]),
-    _hfrow("\\quad Projected injuries avoided, per \\$1000 at which each is valued", "injury_unit", hf["injury_unit"]),
-    "\\addlinespace\\multicolumn{5}{@{}l}{\\textit{Adoption costs added to the base case}} \\\\",
-    _hfrow(f"\\quad Operator and technician training tripled (\\${hfi['train']:.0f}k to \\${X.TRAINING_MULT * hfi['train']:.0f}k)", "training", hf["training"]),
-    _hfrow(f"\\quad Participation and change-management program (\\${X.CHANGE_PROGRAM:.0f}k)", "program", hf["program"]),
+    _hfrow("\\quad Projected injuries avoided, per USD 1000 at which each is valued", "injury_unit", hf["injury_unit"]),
+    "\\addlinespace\\multicolumn{5}{l}{\\textit{Adoption costs added to the base case}} \\\\",
+    _hfrow(f"\\quad Operator and technician training tripled (USD {hfi['train']:.0f} k to USD {X.TRAINING_MULT * hfi['train']:.0f} k)", "training", hf["training"]),
+    _hfrow(f"\\quad Participation and change-management program (USD {X.CHANGE_PROGRAM:.0f} k)", "program", hf["program"]),
     _hfrow(f"\\quad Slower acceptance: six-month ramp (first-year factor {hfi['ramp6']:.2f})", "ramp6", hf["ramp6"]),
     _hfrow("\\quad The three adoption costs together", "adverse", hf["adverse"]),
     "\\addlinespace",
-    _hfrow("Adoption costs and both benefits (injury valued at \\$1000)", "net", hf_net)])
+    _hfrow("Adoption costs and both benefits (injury valued at USD 1000)", "net", hf_net)])
 
 # ------------------------------------------------------------- abstract words
 import os

@@ -7,7 +7,7 @@ must (1) be printed in the figure and (2) appear in the manuscript or in its
 Supplementary Materials. Run after the figures and values.json have been
 regenerated:
 
-    python verify_figures.py [path/to/P4_Systems.tex]
+    python verify_figures.py [path/to/manuscript.tex]
 """
 import csv
 import json
@@ -15,6 +15,8 @@ import os
 import re
 import subprocess
 import sys
+
+from tex_source import clean
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = HERE if os.path.isdir(os.path.join(HERE, "figures")) else os.path.dirname(HERE)
@@ -36,7 +38,7 @@ def read_csv(name):
 
 def plain(tex):
     """LaTeX source reduced to comparable text."""
-    t = tex.replace("{,}", ",").replace("$-$", "-").replace("\\%", "%").replace("\\$", "$").replace("~", " ")
+    t = clean(tex).replace("{,}", ",").replace("$-$", "-").replace("\\%", "%").replace("\\$", "$").replace("~", " ")
     return " ".join(t.split())
 
 
@@ -74,7 +76,7 @@ def expected():
 
 
 def main():
-    tex_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "P4_Systems.tex")
+    tex_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "manuscript.tex")
     tex = None
     if os.path.exists(tex_path):
         tex = plain(open(tex_path, encoding="utf-8").read())
